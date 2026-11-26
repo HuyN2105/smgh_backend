@@ -21,25 +21,31 @@ type AIForwarder interface {
 	SendSensorTelemetry(ctx context.Context, reading SensorReading) error
 }
 
+type DashboardBroadcaster interface {
+	BroadcastSensorData(data any)
+}
+
 type Hub struct {
 	store       Store
 	ai          AIForwarder
+	dashboard   DashboardBroadcaster
 	inboundChan chan SensorReading
 	shutdown    chan struct{}
 	wg          sync.WaitGroup
 }
 
-func NewHub(store Store, ai AIForwarder, bufferCap int) *Hub {
+func NewHub(store Store, ai AIForwarder, dashboard DashboardBroadcaster, bufferCap int) *Hub {
 	return &Hub{
 		store:       store,
 		ai:          ai,
+		dashboard:   dashboard,
 		inboundChan: make(chan SensorReading, bufferCap),
 		shutdown:    make(chan struct{}),
 	}
 }
 
 func (h *Hub) Start(workerCount int) {
-	for i := 0; i < workerCount; i++ {
+	for range workerCount {
 		h.wg.Add(1)
 		go h.worker()
 	}
@@ -81,6 +87,11 @@ func (h *Hub) worker() {
 			return
 		case reading := <-h.inboundChan:
 			batch = append(batch, reading)
+
+			// Đẩy dữ liệu real-time sang Web Dashboard
+			if h.dashboard != nil {
+				h.dashboard.BroadcastSensorData(reading)
+			}
 
 			// Non-blocking trigger to AI server
 			go func(rd SensorReading) {

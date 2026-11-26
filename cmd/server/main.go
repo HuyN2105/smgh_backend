@@ -63,7 +63,7 @@ func main() {
 	dashHandler := handler.NewDashboardHandler(dashHub)
 
 	// Hub Worker
-	hub := telemetry.NewHub(telemetryRepo, aiClient, 10000)
+	hub := telemetry.NewHub(telemetryRepo, aiClient, dashHub, 10000)
 	hub.Start(4)
 	defer hub.Stop()
 
