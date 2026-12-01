@@ -50,12 +50,15 @@ func main() {
 		os.Exit(1)
 	}
 
-	aiClient := upstream.NewAIClient(cfg.AIServerURL)
+	var aiClient *upstream.AIClient
+	if cfg.AIServerURL != "" {
+		aiClient = upstream.NewAIClient(cfg.AIServerURL)
+	}
 	validator := auth.NewTokenValidator(cfg.JWTSecret)
 
 	// DeviceRepo và RestHandler
-	deviceRepo := store.NewDeviceRepo(mongoDB, cfg.JWTSecret)
-	restHandler := handler.NewRestHandler(telemetryRepo, deviceRepo)
+	deviceRepo := store.NewDeviceRepo(mongoDB)
+	restHandler := handler.NewRestHandler(telemetryRepo, deviceRepo, validator, cfg.DeviceRegistrationKey)
 
 	// DashboardHub
 	dashHub := handler.NewDashboardHub()

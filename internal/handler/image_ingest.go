@@ -55,6 +55,10 @@ func (h *ImageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(authorization), "Bearer "))
+	if h.ai == nil {
+		http.Error(w, "Image analysis is offline", http.StatusServiceUnavailable)
+		return
+	}
 
 	if r.ContentLength > maxImageUpload {
 		http.Error(w, "Image upload is too large", http.StatusRequestEntityTooLarge)

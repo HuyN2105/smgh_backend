@@ -52,11 +52,6 @@ func HandleSensorWS(hub *telemetry.Hub, validator *auth.TokenValidator) http.Han
 		}(conn)
 
 		conn.SetReadLimit(4096) // Limit the size of incoming messages to 4KB
-		_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
-		conn.SetPongHandler(func(string) error {
-			_ = conn.SetReadDeadline(time.Now().Add(60 * time.Second))
-			return nil
-		})
 
 		for {
 			_, msg, err := conn.ReadMessage()

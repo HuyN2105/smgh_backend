@@ -10,14 +10,16 @@ import (
 	"CentralServer/utils"
 	"errors"
 	"os"
+	"strings"
 )
 
 type Config struct {
-	Port        string
-	MongoURI    string
-	MongoDBName string
-	AIServerURL string
-	JWTSecret   []byte
+	Port                  string
+	MongoURI              string
+	MongoDBName           string
+	AIServerURL           string
+	JWTSecret             []byte
+	DeviceRegistrationKey string
 }
 
 func Load() (*Config, error) {
@@ -41,13 +43,6 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	AIServerURL := os.Getenv("AI_SERVER_URL")
-	if AIServerURL == "" {
-		err := errors.New("AI_SERVER_URL environment variable is not set")
-		utils.Logger{}.Error("Failed to parse AI_SERVER_URL environment variable")
-		return nil, err
-	}
-
 	JWTSecret := os.Getenv("JWT_SECRET")
 	if JWTSecret == "" {
 		err := errors.New("JWT_SECRET environment variable is not set")
@@ -56,10 +51,11 @@ func Load() (*Config, error) {
 	}
 
 	return &Config{
-		Port:        port,
-		MongoURI:    mongoURI,
-		MongoDBName: mongoDBName,
-		AIServerURL: AIServerURL,
-		JWTSecret:   []byte(JWTSecret),
+		Port:                  port,
+		MongoURI:              mongoURI,
+		MongoDBName:           mongoDBName,
+		AIServerURL:           strings.TrimSpace(os.Getenv("AI_SERVER_URL")),
+		JWTSecret:             []byte(JWTSecret),
+		DeviceRegistrationKey: strings.TrimSpace(os.Getenv("DEVICE_REGISTRATION_KEY")),
 	}, nil
 }

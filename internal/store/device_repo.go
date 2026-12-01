@@ -8,10 +8,8 @@ package store
 
 import (
 	"context"
-	"errors"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -25,14 +23,12 @@ type Device struct {
 }
 
 type DeviceRepo struct {
-	coll      *mongo.Collection
-	jwtSecret []byte
+	coll *mongo.Collection
 }
 
-func NewDeviceRepo(m *DB, jwtSecret []byte) *DeviceRepo {
+func NewDeviceRepo(m *DB) *DeviceRepo {
 	return &DeviceRepo{
-		coll:      m.client.Database(m.Name).Collection("devices"),
-		jwtSecret: jwtSecret,
+		coll: m.client.Database(m.Name).Collection("devices"),
 	}
 }
 
@@ -51,35 +47,14 @@ func (r *DeviceRepo) ListDevices(ctx context.Context) ([]Device, error) {
 	return devices, nil
 }
 
-// RegisterDevice lưu device vào MongoDB và cấp một JWT token có hạn 1 năm
-func (r *DeviceRepo) RegisterDevice(ctx context.Context, deviceID, name string) (string, error) {
-	if deviceID == "" {
-		return "", errors.New("device_id không được để trống")
-	}
-
-	dev := Device{
-		ID:        deviceID,
-		Name:      name,
-		CreatedAt: time.Now(),
-	}
-
-	// Lưu hoặc cập nhật thông tin thiết bị
-	_, err := r.coll.InsertOne(ctx, dev)
-	if err != nil && !mongo.IsDuplicateKeyError(err) {
-		return "", err
-	}
-
-	// Sinh JWT token có hạn 365 ngày cho thiết bị nhúng
-	claims := jwt.MapClaims{
-		"device_id": deviceID,
-		"exp":       time.Now().Add(365 * 24 * time.Hour).Unix(),
-	}
-
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	tokenStr, err := token.SignedString(r.jwtSecret)
+func (r *DeviceRepo) EnsureDevice(ctx context.Context, deviceID string) (bool, error) {
+	result, err := r.coll.UpdateOne(ctx,
+		bson.D{{Key: "_id", Value: deviceID}},
+		bson.D{{Key: "$setOnInsert", Value: bson.D{{Key: "created_at", Value: time.Now().UTC()}}}},
+		options.UpdateOne().SetUpsert(true),
+	)
 	if err != nil {
-		return "", err
+		return false, err
 	}
-
-	return tokenStr, nil
+	return result.UpsertedCount == 1, nil
 }

@@ -6,23 +6,44 @@
 ---
 
 ## 1. Tổng quan kiến trúc kết nối
-Hệ thống Backend cung cấp 2 kênh giao tiếp chính cho các vi điều khiển / trạm cảm biến IoT (như ESP32, STM32 + module mạng, Raspberry Pi):
-1. **WebSocket (`wss://`)**: Truyền dữ liệu cảm biến liên tục theo thời gian thực (Real-time Telemetry).
-2. **HTTP REST (`https://`)**: Gửi ảnh chụp cây trồng lên cụm máy chủ phân tích bệnh cây (AI Inference).
+1. **ESP8266 cảm biến** gửi metrics qua `wss://handshake.huyn.site/ws/sensors`. CentralServer lấy `device_id` từ JWT, lưu metrics vào MongoDB và phát lên dashboard.
+2. **ESP32 camera** gửi JPEG bằng `POST /api/v1/devices/image` tới CentralServer. CentralServer chuyển tiếp ảnh tới Flask và phát kết quả phân tích lên dashboard theo ID của camera.
 
-Toàn bộ các kênh đều yêu cầu xác thực bằng chuỗi **JWT (JSON Web Token)** mang danh tính của thiết bị (`device_id`).
+Mỗi thiết bị dùng một `device_id` và JWT riêng. Dashboard công khai đọc danh sách thiết bị và telemetry.
 
 ---
 
-## 2. Thông tin xác thực mẫu (Dùng để nạp & test nhanh)
-Để phục vụ việc lập trình vi điều khiển ngay mà không cần đợi API cấp tài khoản:
+## 2. Cấp JWT cho thiết bị
 
-* **Device ID đăng ký:** `plant_node_01`
-* **Thuật toán ký:** `HS256`
-* **JWT Token hoàn chỉnh:**
-  ```text
-  eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJkZXZpY2VfaWQiOiJwbGFudF9ub2RlXzAxIiwiZXhwIjoxODkzNDU2MDAwfQ.FLpjY6rf7BUoJH9BuPASRQbfrKX3FIUR0ejp9dMgVeE
-  ```
+Trên Render, đặt `DEVICE_REGISTRATION_KEY` là một khóa ngẫu nhiên riêng. Có thể tạo 32 byte ngẫu nhiên bằng `openssl rand -hex 32`. Render tiếp tục dùng `JWT_SECRET` để ký JWT HS256. Khi bật AI, Flask dùng cùng giá trị qua biến `JWT_SECRET_KEY`.
+
+Chạy PowerShell trên máy của người cấp token. Nhập ID đã dùng trong telemetry cho ESP8266 và một ID riêng cho ESP32 camera.
+
+```powershell
+$deviceId = Read-Host 'Device ID'
+$registrationKey = Read-Host 'Device registration key' -AsSecureString
+$credential = [System.Net.NetworkCredential]::new('', $registrationKey)
+$device = Invoke-RestMethod -Method Post `
+  -Uri 'https://handshake.huyn.site/api/v1/devices/register' `
+  -Headers @{ Authorization = "Bearer $($credential.Password)" } `
+  -ContentType 'application/json' `
+  -Body (@{ device_id = $deviceId } | ConvertTo-Json -Compress)
+$device.token
+```
+
+API trả `201` khi tạo thiết bị hoặc `200` khi cấp lại cho ID đã có. JWT có hạn 365 ngày và được trả cho người gọi đã xác thực. Nếu cấp lại, JWT cũ vẫn có hiệu lực đến khi hết hạn. Route cấp JWT trả `503` khi chưa cấu hình khóa đăng ký.
+
+### Đồng bộ thiết bị đã gửi telemetry
+
+Từ thư mục CentralServer, trên máy đã được Atlas cho phép kết nối, đặt `MONGO_URI` và `MONGO_DB_NAME=iot` trong môi trường rồi chạy:
+
+```powershell
+go run ./cmd/sync-devices
+go run ./cmd/sync-devices -apply
+go run ./cmd/sync-devices
+```
+
+Lần chạy đầu liệt kê ID đang có và ID còn thiếu. `-apply` thêm document có `_id` bằng `sensor_telemetry.device_id` cho ID còn thiếu. Lần cuối kiểm tra kết quả. Đăng ký camera bằng API cấp JWT vì camera chỉ gửi ảnh.
 
 ---
 
@@ -31,7 +52,7 @@ Toàn bộ các kênh đều yêu cầu xác thực bằng chuỗi **JWT (JSON W
 ### 3.1. Địa chỉ kết nối (Handshake URL)
 Vi điều khiển mở kết nối WebSocket bảo mật (TLS/SSL) kèm token qua Query Parameter:
 ```text
-wss://handshake.huyn.site/ws/sensors?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+wss://handshake.huyn.site/ws/sensors?token=DEVICE_JWT
 ```
 
 * **Giao thức:** `wss://` (Cổng mặc định: `443`).
@@ -44,7 +65,7 @@ Sau khi kết nối mở thành công, thiết bị gửi gói tin dạng chuỗ
 
 ```json
 {
-  "ts": "2026/11/05 08:30:00",
+  "timestamp": "2026/11/05 08:30:00",
   "metrics": {
     "temperature": 27.5,
     "humidity": 78.4,
@@ -58,42 +79,42 @@ Sau khi kết nối mở thành công, thiết bị gửi gói tin dạng chuỗ
 #### Quy chuẩn các trường:
 | Trường | Kiểu dữ liệu | Bắt buộc | Ghi chú |
 | :--- | :--- | :---: | :--- |
-| `ts` | `string` | Không | Định dạng chuẩn: `"yyyy/mm/dd hh:mm:ss"`. Nếu phần cứng không có module RTC/đồng bộ NTP, hãy bỏ qua trường này; server sẽ tự động lấy giờ máy chủ lúc nhận gói tin. |
+| `timestamp` | `string` | Không | Định dạng `"yyyy/mm/dd hh:mm:ss"`. Nếu ESP8266 chưa đồng bộ thời gian, CentralServer dùng thời điểm nhận gói. |
 | `metrics` | `object` | **Có** | Chứa danh sách các cặp đo lường `key: value`. Hệ thống thiết kế dạng linh hoạt (schemaless), có thể gửi bất kỳ loại cảm biến nào dạng số thực/số nguyên. |
 
-### 3.3. Cơ chế duy trì kết nối (Heartbeat / Keep-Alive)
-* Hạ tầng mạng đám mây sẽ tự động đóng kết nối TCP nếu đường truyền không có dữ liệu trong khoảng 60–90 giây (Mã lỗi `1006`).
-* **Khuyến nghị cho vi điều khiển:**
-  * Gửi gói tin đo cảm biến với chu kỳ **5 – 15 giây/lần**.
-  * Nếu chu kỳ đo thực tế dài hơn (ví dụ 1 phút/lần), vi điều khiển cần gửi các frame Ping chuẩn (`0x9`) định kỳ mỗi 20–30 giây để giữ kết nối không bị ngắt.
+ESP8266 có thể dùng cơ chế tự kết nối lại của thư viện WebSocket khi mất mạng.
 
 ---
 
 ## 4. Luồng 2: Tải ảnh cây trồng để phân tích AI (HTTP REST)
 
-Khi camera trên vi điều khiển (ví dụ ESP32-CAM) chụp được ảnh lá hoặc cây trồng, gọi API POST sau:
+Khi ESP32 camera chụp được ảnh lá hoặc cây trồng, gửi ảnh tới CentralServer:
 
 * **Endpoint:** `POST https://handshake.huyn.site/api/v1/devices/image`
 * **Headers bắt buộc:**
   ```http
-  Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+  Authorization: Bearer DEVICE_JWT
   Content-Type: image/jpeg
   ```
 * **Body:** Dữ liệu nhị phân (Raw binary bytes) của file ảnh JPEG từ buffer của camera.
-* **Giới hạn dung lượng:** Tối đa `10 MB`.
+* **Giới hạn dung lượng ảnh gửi lên** là 15 MiB.
 
 ### Mã phản hồi HTTP:
 * `200 OK`: Ảnh hợp lệ, đã được server tiếp nhận và chuyển tiếp thành công sang AI model.
 * `401 Unauthorized`: Token bị từ chối hoặc thiếu header Authorization.
-* `413 Payload Too Large`: Dung lượng ảnh vượt quá 10MB.
+* `413 Payload Too Large`: Dung lượng ảnh vượt quá 15 MiB.
 * `502 Bad Gateway`: Lỗi khi trung chuyển ảnh sang cụm máy chủ AI.
+* `503 Service Unavailable`: CentralServer chưa cấu hình `AI_SERVER_URL`.
+* `504 Gateway Timeout`: AI Server phản hồi quá thời hạn.
+
+Khi Flask và Ngrok đang tắt, có thể để trống `AI_SERVER_URL` trên Render. CentralServer vẫn phục vụ telemetry và dashboard. Khi demo, bật Flask và Ngrok trên máy chạy AI, kiểm tra `GET /health` của Ngrok, rồi đặt `AI_SERVER_URL` thành URL gốc HTTPS của tunnel.
 
 ---
 
-## 5. Ví dụ mã nguồn kết nối mẫu trên ESP32 (Arduino C++)
+## 5. Ví dụ kết nối cảm biến ESP8266 (Arduino C++)
 
 ```cpp
-#include <WiFi.h>
+#include <ESP8266WiFi.h>
 #include <WebSocketsClient.h>
 #include <ArduinoJson.h>
 
@@ -102,7 +123,7 @@ const char* password = "YOUR_WIFI_PASSWORD";
 
 const char* ws_host = "handshake.huyn.site";
 const int   ws_port = 443;
-const char* ws_path = "/ws/sensors?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJkZXZpY2VfaWQiOiJwbGFudF9ub2RlXzAxIiwiZXhwIjoxODkzNDU2MDAwfQ.FLpjY6rf7BUoJH9BuPASRQbfrKX3FIUR0ejp9dMgVeE";
+const char* ws_path = "/ws/sensors?token=DEVICE_JWT";
 
 WebSocketsClient webSocket;
 unsigned long lastSend = 0;

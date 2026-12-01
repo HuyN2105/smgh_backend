@@ -7,8 +7,8 @@
 package auth
 
 import (
+	"crypto/rand"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -36,20 +36,25 @@ func (tv *TokenValidator) ParseAndValidate(tokenStr string) (*DeviceClaims, erro
 	}
 
 	claims := &DeviceClaims{}
-	token, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
-		}
+	token, err := jwt.ParseWithClaims(tokenStr, claims, func(*jwt.Token) (any, error) {
 		return tv.secret, nil
-	})
-
-	if err != nil || !token.Valid {
-		return nil, errors.New("Invalid or expired token")
-	}
-
-	if claims.ExpiresAt != nil && claims.ExpiresAt.Before(time.Now()) {
-		return nil, errors.New("Token expired")
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
+	if err != nil || !token.Valid || strings.TrimSpace(claims.DeviceID) == "" {
+		return nil, errors.New("invalid or expired device token")
 	}
 
 	return claims, nil
+}
+
+func (tv *TokenValidator) IssueDeviceToken(deviceID string) (string, error) {
+	now := time.Now()
+	claims := DeviceClaims{
+		DeviceID: deviceID,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        rand.Text(),
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(365 * 24 * time.Hour)),
+		},
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(tv.secret)
 }

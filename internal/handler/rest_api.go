@@ -7,22 +7,33 @@
 package handler
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
+	"io"
+	"log"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
 
+	"CentralServer/internal/auth"
 	"CentralServer/internal/store"
 )
 
 type RestHandler struct {
-	telemetryRepo *store.TelemetryRepo
-	deviceRepo    *store.DeviceRepo
+	telemetryRepo   *store.TelemetryRepo
+	deviceRepo      *store.DeviceRepo
+	tokens          *auth.TokenValidator
+	registrationKey string
 }
 
-func NewRestHandler(tRepo *store.TelemetryRepo, dRepo *store.DeviceRepo) *RestHandler {
+func NewRestHandler(tRepo *store.TelemetryRepo, dRepo *store.DeviceRepo, tokens *auth.TokenValidator, registrationKey string) *RestHandler {
 	return &RestHandler{
-		telemetryRepo: tRepo,
-		deviceRepo:    dRepo,
+		telemetryRepo:   tRepo,
+		deviceRepo:      dRepo,
+		tokens:          tokens,
+		registrationKey: registrationKey,
 	}
 }
 
@@ -67,25 +78,54 @@ func (h *RestHandler) GetRecentTelemetry(w http.ResponseWriter, r *http.Request)
 	_ = json.NewEncoder(w).Encode(data)
 }
 
-// RegisterDevice đăng ký thiết bị mới và trả về JWT token
-func (h *RestHandler) RegisterDevice(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		DeviceID string `json:"device_id"`
-		Name     string `json:"name"`
-	}
+var deviceIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Dữ liệu JSON không hợp lệ", http.StatusBadRequest)
+func (h *RestHandler) RegisterDevice(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if h.registrationKey == "" {
+		http.Error(w, "Device registration is disabled", http.StatusServiceUnavailable)
+		return
+	}
+	scheme, key, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	got := sha256.Sum256([]byte(strings.TrimSpace(key)))
+	want := sha256.Sum256([]byte(h.registrationKey))
+	if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
 
-	token, err := h.deviceRepo.RegisterDevice(r.Context(), req.DeviceID, req.Name)
+	var req struct {
+		DeviceID string `json:"device_id"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	if err := decoder.Decode(&req); err != nil || decoder.Decode(new(any)) != io.EOF {
+		http.Error(w, "Dữ liệu JSON không hợp lệ", http.StatusBadRequest)
+		return
+	}
+	req.DeviceID = strings.TrimSpace(req.DeviceID)
+	if req.DeviceID == "all" || !deviceIDPattern.MatchString(req.DeviceID) {
+		http.Error(w, "device_id không hợp lệ", http.StatusBadRequest)
+		return
+	}
+
+	token, err := h.tokens.IssueDeviceToken(req.DeviceID)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		log.Printf("Issue device token: %v", err)
+		http.Error(w, "Không thể cấp JWT", http.StatusInternalServerError)
+		return
+	}
+	created, err := h.deviceRepo.EnsureDevice(r.Context(), req.DeviceID)
+	if err != nil {
+		log.Printf("Save registered device: %v", err)
+		http.Error(w, "Không thể lưu thiết bị", http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	if created {
+		w.WriteHeader(http.StatusCreated)
+	}
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		"device_id": req.DeviceID,
 		"token":     token,
