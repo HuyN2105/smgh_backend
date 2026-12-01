@@ -26,6 +26,23 @@ func NewRestHandler(tRepo *store.TelemetryRepo, dRepo *store.DeviceRepo) *RestHa
 	}
 }
 
+func (h *RestHandler) ListDevices(w http.ResponseWriter, r *http.Request) {
+	devices, err := h.deviceRepo.ListDevices(r.Context())
+	if err != nil {
+		http.Error(w, "Không thể tải danh sách thiết bị", http.StatusInternalServerError)
+		return
+	}
+	type deviceItem struct {
+		DeviceID string `json:"device_id"`
+	}
+	items := make([]deviceItem, 0, len(devices))
+	for _, device := range devices {
+		items = append(items, deviceItem{DeviceID: device.ID})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(items)
+}
+
 // GetRecentTelemetry trả về dữ liệu lịch sử cho biểu đồ Next.js
 func (h *RestHandler) GetRecentTelemetry(w http.ResponseWriter, r *http.Request) {
 	deviceID := r.URL.Query().Get("device_id")

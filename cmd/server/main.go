@@ -63,18 +63,19 @@ func main() {
 	dashHandler := handler.NewDashboardHandler(dashHub)
 
 	// Hub Worker
-	hub := telemetry.NewHub(telemetryRepo, aiClient, dashHub, 10000)
+	hub := telemetry.NewHub(telemetryRepo, dashHub, 10000)
 	hub.Start(4)
 	defer hub.Stop()
 
 	// Routing
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ws/sensors", handler.HandleSensorWS(hub, validator))
-	mux.Handle("POST /api/v1/devices/image", handler.NewImageHandler(aiClient, validator))
+	mux.Handle("POST /api/v1/devices/image", handler.NewImageHandler(aiClient, validator, dashHub.BroadcastSensorData))
 	mux.HandleFunc("/ws/dashboard", dashHandler.ServeWS)
 
 	// REST API lấy lịch sử & đăng ký thiết bị
 	mux.HandleFunc("GET /api/v1/telemetry/recent", restHandler.GetRecentTelemetry)
+	mux.HandleFunc("GET /api/v1/devices", restHandler.ListDevices)
 	mux.HandleFunc("POST /api/v1/devices/register", restHandler.RegisterDevice)
 
 	srv := &http.Server{

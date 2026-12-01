@@ -17,27 +17,21 @@ type Store interface {
 	InsertBatch(ctx context.Context, readings []SensorReading) error
 }
 
-type AIForwarder interface {
-	SendSensorTelemetry(ctx context.Context, reading SensorReading) error
-}
-
 type DashboardBroadcaster interface {
 	BroadcastSensorData(data any)
 }
 
 type Hub struct {
 	store       Store
-	ai          AIForwarder
 	dashboard   DashboardBroadcaster
 	inboundChan chan SensorReading
 	shutdown    chan struct{}
 	wg          sync.WaitGroup
 }
 
-func NewHub(store Store, ai AIForwarder, dashboard DashboardBroadcaster, bufferCap int) *Hub {
+func NewHub(store Store, dashboard DashboardBroadcaster, bufferCap int) *Hub {
 	return &Hub{
 		store:       store,
-		ai:          ai,
 		dashboard:   dashboard,
 		inboundChan: make(chan SensorReading, bufferCap),
 		shutdown:    make(chan struct{}),
@@ -92,13 +86,6 @@ func (h *Hub) worker() {
 			if h.dashboard != nil {
 				h.dashboard.BroadcastSensorData(reading)
 			}
-
-			// Non-blocking trigger to AI server
-			go func(rd SensorReading) {
-				ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
-				defer cancel()
-				_ = h.ai.SendSensorTelemetry(ctx, rd)
-			}(reading)
 
 			if len(batch) >= maxBatchSize {
 				flush()

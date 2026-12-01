@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type Device struct {
@@ -32,6 +34,21 @@ func NewDeviceRepo(m *DB, jwtSecret []byte) *DeviceRepo {
 		coll:      m.client.Database(m.Name).Collection("devices"),
 		jwtSecret: jwtSecret,
 	}
+}
+
+func (r *DeviceRepo) ListDevices(ctx context.Context) ([]Device, error) {
+	opts := options.Find().
+		SetProjection(bson.D{{Key: "_id", Value: 1}}).
+		SetSort(bson.D{{Key: "_id", Value: 1}})
+	cursor, err := r.coll.Find(ctx, bson.D{}, opts)
+	if err != nil {
+		return nil, err
+	}
+	devices := make([]Device, 0)
+	if err := cursor.All(ctx, &devices); err != nil {
+		return nil, err
+	}
+	return devices, nil
 }
 
 // RegisterDevice lưu device vào MongoDB và cấp một JWT token có hạn 1 năm

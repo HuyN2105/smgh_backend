@@ -7,15 +7,9 @@
 package upstream
 
 import (
-	"CentralServer/internal/telemetry"
-	"CentralServer/utils"
-	"bytes"
-	"context"
-	"encoding/json"
-	"fmt"
-	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -29,6 +23,9 @@ func NewAIClient(baseURL string) *AIClient {
 		baseURL: baseURL,
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 			Transport: &http.Transport{
 				MaxIdleConns:    500,
 				MaxConnsPerHost: 200,
@@ -42,50 +39,19 @@ func NewAIClient(baseURL string) *AIClient {
 	}
 }
 
-// ForwardImageStream pipes the raw reader directly across the socket without allocating memory for the body
-func (c *AIClient) ForwardImageStream(ctx context.Context, deviceID, contextType string, body io.Reader) (io.ReadCloser, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/predict/image", body)
+func (c *AIClient) ForwardImageStream(upload *http.Request, token string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(upload.Context(), http.MethodPost, strings.TrimRight(c.baseURL, "/")+"/v1/predict/image", upload.Body)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 
-	req.Header.Set("Content-Type", contextType)
-	req.Header.Set("X-Device-Id", deviceID)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, 0, err
+	contentType := upload.Header.Get("Content-Type")
+	if contentType == "" {
+		contentType = "application/octet-stream"
 	}
-
-	return resp.Body, resp.StatusCode, nil
-}
-
-func (c *AIClient) SendSensorTelemetry(ctx context.Context, reading telemetry.SensorReading) error {
-	payload, err := json.Marshal(reading)
-	if err != nil {
-		return err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/predict/sensor", bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func(Body io.ReadCloser) {
-		err := Body.Close()
-		if err != nil {
-			utils.Logger{}.Error("AIClient.SendSensorTelemetry: failed to close response body")
-		}
-	}(resp.Body)
-
-	if resp.StatusCode >= 400 {
-		utils.Logger{}.Error("AIClient.SendSensorTelemetry: received error status code " + fmt.Sprint(resp.StatusCode))
-		return fmt.Errorf("AIClient.SendSensorTelemetry: received error status code %d", resp.StatusCode)
-	}
-	return nil
+	req.ContentLength = upload.ContentLength
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("ngrok-skip-browser-warning", "true")
+	return c.httpClient.Do(req)
 }
