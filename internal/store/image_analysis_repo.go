@@ -1,0 +1,55 @@
+package store
+
+import (
+	"context"
+	"errors"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+type ImageDetection struct {
+	ClassID     int     `bson:"class_id" json:"class_id"`
+	DiseaseName string  `bson:"disease_name" json:"disease_name"`
+	Confidence  float64 `bson:"confidence" json:"confidence"`
+	IsHealthy   bool    `bson:"is_healthy" json:"is_healthy"`
+	BBox        []int   `bson:"bbox" json:"bbox"`
+}
+
+type ImageAnalysis struct {
+	DeviceID        string           `bson:"_id" json:"device_id"`
+	ImageID         string           `bson:"image_id" json:"image_id"`
+	Timestamp       string           `bson:"timestamp" json:"timestamp"`
+	Status          string           `bson:"status" json:"status"`
+	Message         string           `bson:"message" json:"message"`
+	Diseases        []string         `bson:"diseases" json:"diseases"`
+	Detections      []ImageDetection `bson:"detections" json:"detections"`
+	BBoxImageBase64 string           `bson:"bbox_image_base64" json:"bbox_image_base64"`
+}
+
+type ImageAnalysisRepo struct {
+	coll *mongo.Collection
+}
+
+func NewImageAnalysisRepo(db *DB) *ImageAnalysisRepo {
+	return &ImageAnalysisRepo{coll: db.client.Database(db.Name).Collection("camera_image_analysis")}
+}
+
+func (r *ImageAnalysisRepo) SaveLatest(ctx context.Context, analysis ImageAnalysis) error {
+	_, err := r.coll.ReplaceOne(ctx, bson.D{{Key: "_id", Value: analysis.DeviceID}}, analysis,
+		options.Replace().SetUpsert(true))
+	return err
+}
+
+func (r *ImageAnalysisRepo) GetLatest(ctx context.Context, deviceID string) (*ImageAnalysis, error) {
+	var analysis ImageAnalysis
+	err := r.coll.FindOne(ctx, bson.D{{Key: "_id", Value: deviceID}}).Decode(&analysis)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &analysis, nil
+}

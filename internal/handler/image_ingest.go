@@ -7,6 +7,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"CentralServer/internal/auth"
+	"CentralServer/internal/store"
 	"CentralServer/internal/upstream"
 )
 
@@ -25,26 +27,45 @@ const (
 )
 
 type imageAnalysisEvent struct {
-	Type            string `json:"type"`
-	DeviceID        string `json:"device_id"`
-	Timestamp       string `json:"timestamp"`
-	Status          string `json:"status"`
-	Message         string `json:"message"`
-	BBoxImageBase64 string `json:"bbox_image_base64"`
+	Type     string `json:"type"`
+	DeviceID string `json:"device_id"`
+}
+
+type imageAnalysisStore interface {
+	SaveLatest(context.Context, store.ImageAnalysis) error
+	GetLatest(context.Context, string) (*store.ImageAnalysis, error)
 }
 
 type ImageHandler struct {
 	ai        *upstream.AIClient
 	validator *auth.TokenValidator
+	analyses  imageAnalysisStore
 	broadcast func(any)
 }
 
-func NewImageHandler(ai *upstream.AIClient, validator *auth.TokenValidator, broadcast func(any)) *ImageHandler {
+func NewImageHandler(ai *upstream.AIClient, validator *auth.TokenValidator, analyses imageAnalysisStore, broadcast func(any)) *ImageHandler {
 	return &ImageHandler{
 		ai:        ai,
 		validator: validator,
+		analyses:  analyses,
 		broadcast: broadcast,
 	}
+}
+
+func (h *ImageHandler) GetLatest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	result, err := h.analyses.GetLatest(r.Context(), r.PathValue("device_id"))
+	if err != nil {
+		log.Printf("Read latest AI image analysis: %v", err)
+		http.Error(w, "Image analysis storage is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if result == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
 }
 
 func (h *ImageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -92,14 +113,18 @@ func (h *ImageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if resp.StatusCode == http.StatusOK {
-		var result imageAnalysisEvent
+		var result store.ImageAnalysis
 		if err := json.Unmarshal(body, &result); err != nil || result.BBoxImageBase64 == "" {
 			http.Error(w, "Invalid AI image result", http.StatusBadGateway)
 			return
 		}
-		result.Type = "image_analysis"
 		result.DeviceID = claims.DeviceID
-		h.broadcast(result)
+		if err := h.analyses.SaveLatest(r.Context(), result); err != nil {
+			log.Printf("Save AI image analysis: %v", err)
+			http.Error(w, "Image analysis storage is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		h.broadcast(imageAnalysisEvent{Type: "image_analysis", DeviceID: result.DeviceID})
 	}
 
 	w.Header().Set("Content-Type", "application/json")

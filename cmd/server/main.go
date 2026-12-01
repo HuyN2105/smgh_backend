@@ -72,8 +72,10 @@ func main() {
 
 	// Routing
 	mux := http.NewServeMux()
+	imageHandler := handler.NewImageHandler(aiClient, validator, store.NewImageAnalysisRepo(mongoDB), dashHub.BroadcastSensorData)
 	mux.HandleFunc("GET /ws/sensors", handler.HandleSensorWS(hub, validator))
-	mux.Handle("POST /api/v1/devices/image", handler.NewImageHandler(aiClient, validator, dashHub.BroadcastSensorData))
+	mux.Handle("POST /api/v1/devices/image", imageHandler)
+	mux.HandleFunc("GET /api/v1/devices/{device_id}/image/latest", imageHandler.GetLatest)
 	mux.HandleFunc("/ws/dashboard", dashHandler.ServeWS)
 
 	// REST API lấy lịch sử & đăng ký thiết bị

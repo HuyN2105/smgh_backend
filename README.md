@@ -35,7 +35,7 @@ API trả `201` khi tạo thiết bị hoặc `200` khi cấp lại cho ID đã 
 
 ### Đồng bộ thiết bị đã gửi telemetry
 
-Từ thư mục CentralServer, trên máy đã được Atlas cho phép kết nối, đặt `MONGO_URI` và `MONGO_DB_NAME=iot` trong môi trường rồi chạy:
+Từ thư mục CentralServer, trên máy đã được Atlas cho phép kết nối, chạy các lệnh sau. Lệnh lấy `MONGO_URI` và `MONGO_DB_NAME` từ biến môi trường hoặc đọc giá trị còn thiếu trong `.env` ở thư mục hiện tại. Tên database của đồ án là `iot`.
 
 ```powershell
 go run ./cmd/sync-devices
@@ -44,6 +44,14 @@ go run ./cmd/sync-devices
 ```
 
 Lần chạy đầu liệt kê ID đang có và ID còn thiếu. `-apply` thêm document có `_id` bằng `sensor_telemetry.device_id` cho ID còn thiếu. Lần cuối kiểm tra kết quả. Đăng ký camera bằng API cấp JWT vì camera chỉ gửi ảnh.
+
+Để chỉ đồng bộ bốn ID của đồ án, truyền danh sách sau. Có thể bỏ `-apply` để xem trước.
+
+```powershell
+go run ./cmd/sync-devices -apply plant_node_01 plant_node_02 esp8266 esp32_cam_01
+```
+
+Sau khi thêm ID camera, gọi API cấp JWT nếu cần token cho ESP32.
 
 ---
 
@@ -108,6 +116,8 @@ Khi ESP32 camera chụp được ảnh lá hoặc cây trồng, gửi ảnh tớ
 * `504 Gateway Timeout`: AI Server phản hồi quá thời hạn.
 
 Khi Flask và Ngrok đang tắt, có thể để trống `AI_SERVER_URL` trên Render. CentralServer vẫn phục vụ telemetry và dashboard. Khi demo, bật Flask và Ngrok trên máy chạy AI, kiểm tra `GET /health` của Ngrok, rồi đặt `AI_SERVER_URL` thành URL gốc HTTPS của tunnel.
+
+Mỗi kết quả thành công thay thế bản ghi mới nhất của camera trong collection `camera_image_analysis`. Dashboard đọc ảnh và chẩn đoán qua `GET /api/v1/devices/{device_id}/image/latest`. API trả `204` trước lần phân tích thành công đầu tiên và vẫn phục vụ kết quả đã lưu khi Flask tắt.
 
 ---
 
