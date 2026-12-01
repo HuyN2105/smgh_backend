@@ -9,6 +9,18 @@ import (
 	"CentralServer/internal/auth"
 )
 
+func TestGetRecentTelemetryRequiresSingleDevice(t *testing.T) {
+	handler := NewRestHandler(nil, nil, nil, "")
+	for _, query := range []string{"", "?device_id=all"} {
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/telemetry/recent"+query, nil)
+		response := httptest.NewRecorder()
+		handler.GetRecentTelemetry(response, request)
+		if response.Code != http.StatusBadRequest {
+			t.Errorf("query %q: got status %d, want 400", query, response.Code)
+		}
+	}
+}
+
 func TestRegisterDeviceRequiresOperatorKey(t *testing.T) {
 	tokens := auth.NewTokenValidator([]byte("test-device-signing-key"))
 	deviceJWT, err := tokens.IssueDeviceToken("esp8266")

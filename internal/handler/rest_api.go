@@ -56,9 +56,10 @@ func (h *RestHandler) ListDevices(w http.ResponseWriter, r *http.Request) {
 
 // GetRecentTelemetry trả về dữ liệu lịch sử cho biểu đồ Next.js
 func (h *RestHandler) GetRecentTelemetry(w http.ResponseWriter, r *http.Request) {
-	deviceID := r.URL.Query().Get("device_id")
-	if deviceID == "" {
-		deviceID = "plant_node_01" // Mặc định nếu frontend chưa truyền
+	deviceID := strings.TrimSpace(r.URL.Query().Get("device_id"))
+	if deviceID == "" || deviceID == "all" {
+		http.Error(w, "Cần cung cấp device_id của một thiết bị", http.StatusBadRequest)
+		return
 	}
 
 	limit := int64(50)

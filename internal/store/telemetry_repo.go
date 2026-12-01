@@ -9,8 +9,6 @@ package store
 import (
 	"CentralServer/internal/telemetry"
 	"context"
-	"sort"
-	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -19,26 +17,6 @@ import (
 )
 
 const DateTimeLayout = "2006/01/02 15:04:05"
-
-func TelemetryDeviceIDs(ctx context.Context, db *DB) ([]string, error) {
-	coll := db.client.Database(db.Name).Collection("sensor_telemetry")
-	raw, err := coll.Distinct(ctx, "device_id", bson.D{}).Raw()
-	if err != nil {
-		return nil, err
-	}
-	values, err := raw.Values()
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(values))
-	for _, value := range values {
-		if id, ok := value.StringValueOK(); ok && strings.TrimSpace(id) != "" {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	return ids, nil
-}
 
 type TelemetryDoc struct {
 	DeviceID  string             `bson:"device_id"`
