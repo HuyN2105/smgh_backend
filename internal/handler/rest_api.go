@@ -10,8 +10,8 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -19,6 +19,7 @@ import (
 
 	"CentralServer/internal/auth"
 	"CentralServer/internal/store"
+	"CentralServer/utils"
 )
 
 type RestHandler struct {
@@ -40,6 +41,7 @@ func NewRestHandler(tRepo *store.TelemetryRepo, dRepo *store.DeviceRepo, tokens 
 func (h *RestHandler) ListDevices(w http.ResponseWriter, r *http.Request) {
 	devices, err := h.deviceRepo.ListDevices(r.Context())
 	if err != nil {
+		utils.Logger{}.Error(fmt.Sprintf("device_list stage=mongo_read status=500 error_type=%T", err))
 		http.Error(w, "Không thể tải danh sách thiết bị", http.StatusInternalServerError)
 		return
 	}
@@ -51,13 +53,16 @@ func (h *RestHandler) ListDevices(w http.ResponseWriter, r *http.Request) {
 		items = append(items, deviceItem{DeviceID: device.ID})
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(items)
+	if err := json.NewEncoder(w).Encode(items); err != nil {
+		utils.Logger{}.Warn(fmt.Sprintf("device_list stage=response_write error_type=%T", err))
+	}
 }
 
 // GetRecentTelemetry trả về dữ liệu lịch sử cho biểu đồ Next.js
 func (h *RestHandler) GetRecentTelemetry(w http.ResponseWriter, r *http.Request) {
 	deviceID := strings.TrimSpace(r.URL.Query().Get("device_id"))
 	if deviceID == "" || deviceID == "all" {
+		utils.Logger{}.Warn("telemetry_history stage=validate status=400 reason=invalid_device_id")
 		http.Error(w, "Cần cung cấp device_id của một thiết bị", http.StatusBadRequest)
 		return
 	}
@@ -71,19 +76,24 @@ func (h *RestHandler) GetRecentTelemetry(w http.ResponseWriter, r *http.Request)
 
 	data, err := h.telemetryRepo.GetRecentByDevice(r.Context(), deviceID, limit)
 	if err != nil {
+		utils.Logger{}.Error(fmt.Sprintf("telemetry_history stage=mongo_read status=500 device_id=%q limit=%d error_type=%T", deviceID, limit, err))
 		http.Error(w, "Lỗi truy vấn dữ liệu", http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(data)
+	if err := json.NewEncoder(w).Encode(data); err != nil {
+		utils.Logger{}.Warn(fmt.Sprintf("telemetry_history stage=response_write device_id=%q error_type=%T", deviceID, err))
+	}
 }
 
 var deviceIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
 func (h *RestHandler) RegisterDevice(w http.ResponseWriter, r *http.Request) {
+	logger := utils.Logger{}
 	w.Header().Set("Cache-Control", "no-store")
 	if h.registrationKey == "" {
+		logger.Warn("device_register stage=auth status=503 reason=registration_disabled")
 		http.Error(w, "Device registration is disabled", http.StatusServiceUnavailable)
 		return
 	}
@@ -91,6 +101,7 @@ func (h *RestHandler) RegisterDevice(w http.ResponseWriter, r *http.Request) {
 	got := sha256.Sum256([]byte(strings.TrimSpace(key)))
 	want := sha256.Sum256([]byte(h.registrationKey))
 	if !strings.EqualFold(scheme, "Bearer") || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+		logger.Warn("device_register stage=auth status=401 reason=invalid_registration_key")
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
@@ -101,34 +112,42 @@ func (h *RestHandler) RegisterDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	if err := decoder.Decode(&req); err != nil || decoder.Decode(new(any)) != io.EOF {
+		logger.Warn("device_register stage=validate status=400 reason=invalid_json")
 		http.Error(w, "Dữ liệu JSON không hợp lệ", http.StatusBadRequest)
 		return
 	}
 	req.DeviceID = strings.TrimSpace(req.DeviceID)
 	if req.DeviceID == "all" || !deviceIDPattern.MatchString(req.DeviceID) {
+		logger.Warn("device_register stage=validate status=400 reason=invalid_device_id")
 		http.Error(w, "device_id không hợp lệ", http.StatusBadRequest)
 		return
 	}
 
 	token, err := h.tokens.IssueDeviceToken(req.DeviceID)
 	if err != nil {
-		log.Printf("Issue device token: %v", err)
+		logger.Error(fmt.Sprintf("device_register stage=sign status=500 device_id=%q error_type=%T", req.DeviceID, err))
 		http.Error(w, "Không thể cấp JWT", http.StatusInternalServerError)
 		return
 	}
 	created, err := h.deviceRepo.EnsureDevice(r.Context(), req.DeviceID)
 	if err != nil {
-		log.Printf("Save registered device: %v", err)
+		logger.Error(fmt.Sprintf("device_register stage=mongo_write status=500 device_id=%q error_type=%T", req.DeviceID, err))
 		http.Error(w, "Không thể lưu thiết bị", http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	status := http.StatusOK
 	if created {
-		w.WriteHeader(http.StatusCreated)
+		status = http.StatusCreated
 	}
-	_ = json.NewEncoder(w).Encode(map[string]string{
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(map[string]string{
 		"device_id": req.DeviceID,
 		"token":     token,
-	})
+	}); err != nil {
+		logger.Warn(fmt.Sprintf("device_register stage=response_write device_id=%q error_type=%T", req.DeviceID, err))
+		return
+	}
+	logger.Info(fmt.Sprintf("device_register stage=complete status=%d device_id=%q created=%t", status, req.DeviceID, created))
 }

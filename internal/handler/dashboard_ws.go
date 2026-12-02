@@ -7,11 +7,16 @@
 package handler
 
 import (
+	"crypto/rand"
 	"encoding/json"
-	"log"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"sync"
 	"time"
+
+	"CentralServer/utils"
 
 	"github.com/gorilla/websocket"
 )
@@ -27,6 +32,7 @@ var dashboardUpgrader = websocket.Upgrader{
 
 // Client đại diện cho một kết nối từ giao diện web/dashboard
 type Client struct {
+	id   string
 	hub  *DashboardHub
 	conn *websocket.Conn
 	send chan []byte
@@ -52,32 +58,36 @@ func NewDashboardHub() *DashboardHub {
 
 // Run lắng nghe các sự kiện thêm/xóa client và phân phối dữ liệu
 func (h *DashboardHub) Run() {
+	logger := utils.Logger{}
 	for {
 		select {
 		case client := <-h.register:
 			h.mu.Lock()
 			h.clients[client] = true
 			h.mu.Unlock()
+			logger.Info("dashboard_ws stage=connected connection_id=" + client.id)
 
 		case client := <-h.unregister:
 			h.mu.Lock()
 			if _, ok := h.clients[client]; ok {
 				delete(h.clients, client)
 				close(client.send)
+				logger.Info("dashboard_ws stage=disconnected connection_id=" + client.id)
 			}
 			h.mu.Unlock()
 
 		case message := <-h.broadcast:
-			h.mu.RLock()
+			h.mu.Lock()
 			for client := range h.clients {
 				select {
 				case client.send <- message:
 				default:
 					close(client.send)
 					delete(h.clients, client)
+					logger.Warn("dashboard_ws stage=broadcast reason=client_queue_full connection_id=" + client.id)
 				}
 			}
-			h.mu.RUnlock()
+			h.mu.Unlock()
 		}
 	}
 }
@@ -86,7 +96,7 @@ func (h *DashboardHub) Run() {
 func (h *DashboardHub) BroadcastSensorData(data any) {
 	bytes, err := json.Marshal(data)
 	if err != nil {
-		log.Printf("Lỗi serialize dữ liệu dashboard: %v", err)
+		utils.Logger{}.Error(fmt.Sprintf("dashboard_ws stage=encode error_type=%T", err))
 		return
 	}
 	h.broadcast <- bytes
@@ -104,11 +114,12 @@ func NewDashboardHandler(hub *DashboardHub) *DashboardHandler {
 func (h *DashboardHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := dashboardUpgrader.Upgrade(w, r, nil)
 	if err != nil {
-		log.Printf("Nâng cấp WebSocket dashboard thất bại: %v", err)
+		utils.Logger{}.Warn(fmt.Sprintf("dashboard_ws stage=upgrade error_type=%T", err))
 		return
 	}
 
 	client := &Client{
+		id:   rand.Text(),
 		hub:  h.hub,
 		conn: conn,
 		send: make(chan []byte, 64),
@@ -124,10 +135,7 @@ func (h *DashboardHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 func (c *Client) readPump() {
 	defer func() {
 		c.hub.unregister <- c
-		err := c.conn.Close()
-		if err != nil {
-			return
-		}
+		_ = c.conn.Close()
 	}()
 
 	c.conn.SetReadLimit(512)
@@ -140,6 +148,9 @@ func (c *Client) readPump() {
 	for {
 		_, _, err := c.conn.ReadMessage()
 		if err != nil {
+			if !websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) && !errors.Is(err, net.ErrClosed) {
+				c.logFailure("read", err)
+			}
 			break
 		}
 	}
@@ -149,10 +160,7 @@ func (c *Client) writePump() {
 	ticker := time.NewTicker(30 * time.Second)
 	defer func() {
 		ticker.Stop()
-		err := c.conn.Close()
-		if err != nil {
-			return
-		}
+		_ = c.conn.Close()
 	}()
 
 	for {
@@ -166,26 +174,42 @@ func (c *Client) writePump() {
 
 			w, err := c.conn.NextWriter(websocket.TextMessage)
 			if err != nil {
+				c.logFailure("write", err)
 				return
 			}
-			_, _ = w.Write(message)
+			if _, err := w.Write(message); err != nil {
+				c.logFailure("write", err)
+				return
+			}
 
 			// Gom các message còn tồn đọng trong queue gửi cùng lúc
 			n := len(c.send)
 			for range n {
-				_, _ = w.Write([]byte{'\n'})
-				_, _ = w.Write(<-c.send)
+				if _, err := w.Write([]byte{'\n'}); err != nil {
+					c.logFailure("write", err)
+					return
+				}
+				if _, err := w.Write(<-c.send); err != nil {
+					c.logFailure("write", err)
+					return
+				}
 			}
 
 			if err := w.Close(); err != nil {
+				c.logFailure("flush", err)
 				return
 			}
 
 		case <-ticker.C:
 			_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+				c.logFailure("ping", err)
 				return
 			}
 		}
 	}
+}
+
+func (c *Client) logFailure(stage string, err error) {
+	utils.Logger{}.Warn(fmt.Sprintf("dashboard_ws stage=%s connection_id=%s %s", stage, c.id, websocketErrorDetails(err)))
 }

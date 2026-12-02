@@ -9,6 +9,7 @@ package telemetry
 import (
 	"CentralServer/utils"
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -43,6 +44,7 @@ func (h *Hub) Start(workerCount int) {
 		h.wg.Add(1)
 		go h.worker()
 	}
+	utils.Logger{}.Info(fmt.Sprintf("telemetry_hub stage=started workers=%d queue_capacity=%d", workerCount, cap(h.inboundChan)))
 }
 
 func (h *Hub) Push(reading SensorReading) bool {
@@ -68,7 +70,8 @@ func (h *Hub) worker() {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		if err := h.store.InsertBatch(ctx, batch); err != nil {
-			utils.Logger{}.Error("Hub Worker: MongoDB batch insert failed: " + err.Error())
+			utils.Logger{}.Error(fmt.Sprintf("telemetry_hub stage=mongo_write outcome=failed batch_size=%d queue_depth=%d error_type=%T",
+				len(batch), len(h.inboundChan), err))
 		}
 		cancel()
 		batch = batch[:0] // Retain memory allocations
@@ -99,4 +102,5 @@ func (h *Hub) worker() {
 func (h *Hub) Stop() {
 	close(h.shutdown)
 	h.wg.Wait()
+	utils.Logger{}.Info(fmt.Sprintf("telemetry_hub stage=stopped pending_readings=%d", len(h.inboundChan)))
 }

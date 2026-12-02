@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,30 +26,40 @@ import (
 )
 
 func main() {
+	logger := utils.Logger{}
 	cfg, err := config.Load()
 	if err != nil {
-		panic(err)
+		logger.Error("server stage=config outcome=failed reason=" + err.Error())
+		os.Exit(1)
 	}
+	logger.Info(fmt.Sprintf("server stage=config outcome=loaded ai_enabled=%t registration_enabled=%t", cfg.AIServerURL != "", cfg.DeviceRegistrationKey != ""))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	// Storage & Outbound Clients
+	logger.Info("server stage=mongo_connect outcome=starting")
 	mongoDB, err := store.NewMongoDB(ctx, cfg.MongoURI, cfg.MongoDBName)
 	if err != nil {
-		utils.Logger{}.Error("MongoDB connection failed: " + err.Error())
+		logger.Error(fmt.Sprintf("server stage=mongo_connect outcome=failed error_type=%T", err))
 		os.Exit(1)
 	}
+	logger.Info("server stage=mongo_connect outcome=ready")
 	defer func() {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_ = mongoDB.Close(shutCtx)
+		if err := mongoDB.Close(shutCtx); err != nil {
+			logger.Error(fmt.Sprintf("server stage=mongo_disconnect outcome=failed error_type=%T", err))
+			return
+		}
+		logger.Info("server stage=mongo_disconnect outcome=complete")
 	}()
 
 	telemetryRepo, err := store.NewTelemetryRepo(ctx, mongoDB)
 	if err != nil {
-		utils.Logger{}.Error("Telemetry repository initialization failed: " + err.Error())
+		logger.Error(fmt.Sprintf("server stage=telemetry_index outcome=failed error_type=%T", err))
 		os.Exit(1)
 	}
+	logger.Info("server stage=telemetry_index outcome=ready")
 
 	var aiClient *upstream.AIClient
 	if cfg.AIServerURL != "" {
@@ -56,7 +67,7 @@ func main() {
 	}
 	validator := auth.NewTokenValidator(cfg.JWTSecret)
 	if cfg.DeviceRegistrationKey == "" {
-		utils.Logger{}.Warn("Device registration is disabled because DEVICE_REGISTRATION_KEY is not set")
+		logger.Warn("Device registration is disabled because DEVICE_REGISTRATION_KEY is not set")
 	}
 
 	// DeviceRepo và RestHandler
@@ -94,19 +105,24 @@ func main() {
 	}
 
 	go func() {
-		utils.Logger{}.Info("Listening on port: " + cfg.Port)
+		logger.Info(fmt.Sprintf("server stage=http_listen port=%q", cfg.Port))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			utils.Logger{}.Error("HTTP listen failed: " + err.Error())
+			logger.Error("server stage=http_listen outcome=failed error=" + err.Error())
 			os.Exit(1)
 		}
 	}()
 
 	<-ctx.Done()
-	utils.Logger{}.Info("Shutting down server...")
+	logger.Info("server stage=http_shutdown outcome=starting")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = srv.Shutdown(shutdownCtx)
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Error(fmt.Sprintf("server stage=http_shutdown outcome=failed error_type=%T timeout=%t",
+			err, errors.Is(err, context.DeadlineExceeded)))
+		return
+	}
+	logger.Info("server stage=http_shutdown outcome=complete")
 }
 
 func enableCORS(next http.Handler) http.Handler {

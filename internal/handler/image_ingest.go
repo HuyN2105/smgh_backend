@@ -67,7 +67,9 @@ func (h *ImageHandler) GetLatest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(result)
+	if err := json.NewEncoder(w).Encode(result); err != nil {
+		utils.Logger{}.Warn(fmt.Sprintf("image analysis lookup stage=response_write device_id=%q error_type=%T", result.DeviceID, err))
+	}
 }
 
 func (h *ImageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +150,9 @@ func (h *ImageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body)
+	if _, err := w.Write(body); err != nil {
+		logger.Warn(fmt.Sprintf("%s stage=response_write status=%d error_type=%T", logContext, resp.StatusCode, err))
+	}
 }
 
 func writeAIError(w http.ResponseWriter, logContext, stage string, err error) {

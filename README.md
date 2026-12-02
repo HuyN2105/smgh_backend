@@ -107,6 +107,19 @@ Xem log CentralServer trên Render ngay sau khi ESP32 gửi ảnh. Có thể đ�
 
 `DEVICE_REGISTRATION_KEY` chỉ dùng cho API cấp JWT. Camera gửi ảnh bằng JWT thiết bị đã được cấp. JWT, khóa và nội dung ảnh không xuất hiện trong log chẩn đoán xác thực.
 
+### Theo dõi CentralServer trên Render
+
+Trong **Logs**, tìm theo tiền tố hoặc trường `stage`:
+
+| Log | Nội dung |
+| --- | --- |
+| `server stage=` | Nạp cấu hình, kết nối MongoDB, chuẩn bị index, cổng HTTP và kết quả dừng server. |
+| `device_register`, `device_list`, `telemetry_history` | Cấp JWT, từ chối yêu cầu, truy vấn MongoDB hoặc lỗi gửi phản hồi. |
+| `sensor_ws` | Xác thực, kết nối, ngắt kết nối và số gói đưa vào hàng đợi, sai JSON hoặc bị bỏ do hàng đợi đầy. `accepted` là số gói vào hàng đợi. |
+| `telemetry_hub` | Số worker, lỗi ghi theo lô và số gói còn trong hàng đợi khi worker dừng. |
+| `dashboard_ws` | Vòng đời kết nối, lỗi đọc/ghi và client bị ngắt vì hàng đợi gửi đầy. |
+| `request_id=` | Các bước xử lý một lần gửi ảnh, từ xác thực qua gọi AI và lưu MongoDB đến trả phản hồi. |
+
 ## API đọc của dashboard
 
 | Điểm truy cập | Kết quả |
