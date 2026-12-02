@@ -86,6 +86,7 @@ func main() {
 
 	// Routing
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", health)
 	imageHandler := handler.NewImageHandler(aiClient, validator, store.NewImageAnalysisRepo(mongoDB), dashHub.BroadcastSensorData)
 	mux.HandleFunc("GET /ws/sensors", handler.HandleSensorWS(hub, validator))
 	mux.Handle("POST /api/v1/devices/image", imageHandler)
@@ -123,6 +124,15 @@ func main() {
 		return
 	}
 	logger.Info("server stage=http_shutdown outcome=complete")
+}
+
+func health(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write([]byte("{\"status\":\"ok\"}\n"))
+	}
 }
 
 func enableCORS(next http.Handler) http.Handler {

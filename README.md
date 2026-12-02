@@ -137,6 +137,8 @@ Dashboard dùng các biến public sau trên Vercel hoặc trong `.env.local` kh
 
 ## Kiểm tra sau khi triển khai
 
+Tạo monitor loại **HTTP(s)** trên UptimeRobot với URL `https://handshake.huyn.site/health`. Endpoint chấp nhận `GET` và `HEAD`, trả `200` khi CentralServer phản hồi. `GET` trả thêm JSON `{"status":"ok"}`. Endpoint kiểm tra tiến trình HTTP và không gọi MongoDB hoặc Flask.
+
 1. Triển khai CentralServer lên Render rồi triển khai dashboard lên Vercel. Gọi `GET /api/v1/devices` để kiểm tra các ID đã được đăng ký.
 2. Gửi telemetry từ ESP8266. Kiểm tra bản đo trực tiếp và lịch sử của đúng thiết bị trên dashboard.
 3. Bật Flask/Ngrok, gửi một ảnh từ ESP32 rồi tải lại dashboard. Ảnh và chẩn đoán đã lưu vẫn xem được khi tắt Flask.
