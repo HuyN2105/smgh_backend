@@ -1,6 +1,7 @@
 # Smart Greenhouse · CentralServer
-
-CentralServer là dịch vụ Go kết nối ESP8266 cảm biến, ESP32 camera, MongoDB Atlas, Flask AI và dashboard Next.js. CentralServer chạy trên Render tại `https://handshake.huyn.site`. Dashboard được triển khai riêng trên Vercel.
+**Hệ thống:** Smart Greenhouse (Nhà màng thông minh)  
+**Phiên bản API:** v1.0  
+**Domain Server:** `handshake.huyn.site`  
 
 ## Luồng dữ liệu
 
