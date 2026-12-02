@@ -30,17 +30,30 @@ func NewTokenValidator(secret []byte) *TokenValidator {
 
 func (tv *TokenValidator) ParseAndValidate(tokenStr string) (*DeviceClaims, error) {
 	tokenStr = strings.TrimSpace(tokenStr)
-	tokenStr = strings.TrimPrefix(tokenStr, "Bearer ")
+	tokenStr = strings.TrimSpace(strings.TrimPrefix(tokenStr, "Bearer "))
 	if tokenStr == "" {
-		return nil, jwt.ErrTokenMalformed
+		return nil, errors.New("missing_token")
 	}
 
 	claims := &DeviceClaims{}
 	token, err := jwt.ParseWithClaims(tokenStr, claims, func(*jwt.Token) (any, error) {
 		return tv.secret, nil
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
-	if err != nil || !token.Valid || strings.TrimSpace(claims.DeviceID) == "" {
-		return nil, errors.New("invalid or expired device token")
+	switch {
+	case errors.Is(err, jwt.ErrTokenMalformed):
+		return nil, errors.New("malformed_token")
+	case errors.Is(err, jwt.ErrTokenSignatureInvalid), errors.Is(err, jwt.ErrTokenUnverifiable):
+		return nil, errors.New("invalid_signature_or_algorithm")
+	case errors.Is(err, jwt.ErrTokenExpired):
+		return nil, errors.New("expired_token")
+	case errors.Is(err, jwt.ErrTokenRequiredClaimMissing):
+		return nil, errors.New("missing_expiration")
+	case errors.Is(err, jwt.ErrTokenNotValidYet):
+		return nil, errors.New("token_not_valid_yet")
+	case err != nil || !token.Valid:
+		return nil, errors.New("invalid_token")
+	case strings.TrimSpace(claims.DeviceID) == "":
+		return nil, errors.New("missing_device_id")
 	}
 
 	return claims, nil

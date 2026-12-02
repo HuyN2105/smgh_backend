@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,86 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 )
+
+func TestImageUploadLogsUnauthorizedSource(t *testing.T) {
+	logFile, err := os.Create(filepath.Join(t.TempDir(), "image-upload.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousStdout := os.Stdout
+	os.Stdout = logFile
+	t.Cleanup(func() {
+		os.Stdout = previousStdout
+		_ = logFile.Close()
+	})
+
+	const upstreamBody = `{"error":"private upstream details"}`
+	ai := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, upstreamBody)
+	}))
+	defer ai.Close()
+
+	secret := []byte("image-auth-test-secret")
+	validator := auth.NewTokenValidator(secret)
+	validToken, err := validator.IssueDeviceToken("esp32_cam_01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongToken, err := auth.NewTokenValidator([]byte("different-secret")).IssueDeviceToken("esp32_cam_01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiredToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"device_id": "esp32_cam_01",
+		"exp":       time.Now().Add(-time.Hour).Unix(),
+	}).SignedString(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewImageHandler(upstream.NewAIClient(ai.URL), validator, nil, nil)
+
+	for _, test := range []struct {
+		name    string
+		token   string
+		wantLog string
+	}{
+		{"missing JWT", "", "stage=central_auth status=401 reason=missing_token"},
+		{"wrong signature", wrongToken, "stage=central_auth status=401 reason=invalid_signature_or_algorithm"},
+		{"expired JWT", expiredToken, "stage=central_auth status=401 reason=expired_token"},
+		{"AI rejects valid JWT", validToken, "stage=ai_response upstream_status=401"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			offset, err := logFile.Seek(0, io.SeekCurrent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/devices/image", strings.NewReader("private image content"))
+			if test.token != "" {
+				request.Header.Set("Authorization", "Bearer "+test.token)
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			requestID := response.Header().Get("X-Request-ID")
+			if response.Code != http.StatusUnauthorized || requestID == "" {
+				t.Fatalf("status = %d, request ID = %q", response.Code, requestID)
+			}
+			logs, err := os.ReadFile(logFile.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			output := string(logs[offset:])
+			if !strings.Contains(output, test.wantLog) || !strings.Contains(output, "request_id="+requestID) {
+				t.Fatalf("unexpected diagnostic log: %q", output)
+			}
+			for _, sensitive := range []string{validToken, wrongToken, expiredToken, string(secret), "private upstream details", "private image content"} {
+				if strings.Contains(output, sensitive) {
+					t.Fatal("diagnostic log contains sensitive data")
+				}
+			}
+		})
+	}
+}
 
 type testImageAnalyses struct {
 	latest map[string]store.ImageAnalysis

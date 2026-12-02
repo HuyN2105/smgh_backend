@@ -93,6 +93,19 @@ CentralServer chuyển ảnh tới `POST /v1/predict/image` của Flask. Khi ph�
 
 Khi demo, bật Flask và Ngrok trên máy chạy AI, kiểm tra `GET /health` qua tunnel rồi đặt `AI_SERVER_URL` trên Render. Flask dùng `JWT_SECRET_KEY` cùng giá trị với `JWT_SECRET` trên Render. Xem [repo AI Server](https://github.com/strbw/PBL4_ai_server).
 
+### Kiểm tra lỗi 401 khi gửi ảnh
+
+Xem log CentralServer trên Render ngay sau khi ESP32 gửi ảnh. Có thể đối chiếu `request_id` trong log với header phản hồi `X-Request-ID`.
+
+| Log | Cần kiểm tra |
+| --- | --- |
+| `stage=central_auth status=401 reason=missing_token` hoặc `malformed_token` | Header `Authorization: Bearer <JWT>` trên ESP32. |
+| `stage=central_auth status=401 reason=invalid_signature_or_algorithm` | Token có được CentralServer hiện tại ký bằng HS256 và `JWT_SECRET` đang dùng trên Render hay không. |
+| `stage=central_auth status=401 reason=expired_token` | Cấp JWT mới cho `esp32_cam_01` rồi nạp lại vào camera. |
+| `stage=ai_response upstream_status=401` | CentralServer đã chấp nhận JWT. Kiểm tra `JWT_SECRET_KEY` trên Flask có đúng bằng `JWT_SECRET` trên Render và khởi động lại Flask sau khi đổi biến. |
+
+`DEVICE_REGISTRATION_KEY` chỉ dùng cho API cấp JWT. Camera gửi ảnh bằng JWT thiết bị đã được cấp. JWT, khóa và nội dung ảnh không xuất hiện trong log chẩn đoán xác thực.
+
 ## API đọc của dashboard
 
 | Điểm truy cập | Kết quả |

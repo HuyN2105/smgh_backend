@@ -55,6 +55,9 @@ func main() {
 		aiClient = upstream.NewAIClient(cfg.AIServerURL)
 	}
 	validator := auth.NewTokenValidator(cfg.JWTSecret)
+	if cfg.DeviceRegistrationKey == "" {
+		utils.Logger{}.Warn("Device registration is disabled because DEVICE_REGISTRATION_KEY is not set")
+	}
 
 	// DeviceRepo và RestHandler
 	deviceRepo := store.NewDeviceRepo(mongoDB)
