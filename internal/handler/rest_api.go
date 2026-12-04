@@ -21,7 +21,6 @@ import (
 
 	"CentralServer/internal/auth"
 	"CentralServer/internal/store"
-	"CentralServer/internal/telemetry"
 	"CentralServer/utils"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -29,7 +28,7 @@ import (
 
 type telemetryHistory interface {
 	GetRecentByDevice(ctx context.Context, deviceID string, limit int64) ([]bson.M, error)
-	GetWindowByDevice(ctx context.Context, deviceID string, from, to time.Time, bucket time.Duration) ([]telemetry.SensorReading, error)
+	GetWindowByDevice(ctx context.Context, deviceID string, from, to time.Time) (store.TelemetryWindow, error)
 }
 
 type RestHandler struct {
@@ -122,7 +121,7 @@ func (h *RestHandler) getTelemetryWindow(w http.ResponseWriter, r *http.Request,
 	from := to.Add(-duration)
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	readings, err := h.telemetryRepo.GetWindowByDevice(ctx, deviceID, from, to, bucket)
+	window, err := h.telemetryRepo.GetWindowByDevice(ctx, deviceID, from, to)
 	if err != nil {
 		utils.Logger{}.Error(fmt.Sprintf("telemetry_history stage=mongo_read status=500 device_id=%q range=%s error_type=%T", deviceID, period, err))
 		http.Error(w, "Lỗi truy vấn dữ liệu", http.StatusInternalServerError)
@@ -130,11 +129,11 @@ func (h *RestHandler) getTelemetryWindow(w http.ResponseWriter, r *http.Request,
 	}
 
 	response := struct {
-		From          time.Time                 `json:"from"`
-		To            time.Time                 `json:"to"`
-		BucketSeconds int                       `json:"bucket_seconds"`
-		Readings      []telemetry.SensorReading `json:"readings"`
-	}{from, to, int(bucket / time.Second), readings}
+		From          time.Time `json:"from"`
+		To            time.Time `json:"to"`
+		BucketSeconds int       `json:"bucket_seconds"`
+		store.TelemetryWindow
+	}{from, to, int(bucket / time.Second), window}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(response); err != nil {
 		utils.Logger{}.Warn(fmt.Sprintf("telemetry_history stage=response_write error_type=%T", err))

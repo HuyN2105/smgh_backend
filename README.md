@@ -132,7 +132,7 @@ Trong **Logs**, tìm theo tiền tố hoặc trường `stage`:
 | --- | --- |
 | `GET /api/v1/devices` | Danh sách `device_id` từ MongoDB. |
 | `GET /api/v1/telemetry/recent?device_id=esp8266&limit=60` | Lịch sử của một thiết bị, mới nhất trước. `device_id` bắt buộc, `limit` mặc định là 50. |
-| `GET /api/v1/telemetry/recent?device_id=esp8266&range=1w` | Cửa sổ của biểu đồ. `range` nhận `1h`, `1d`, `1w` hoặc `1m` (30 ngày). API trả `from`, `to`, `bucket_seconds` và `readings` theo thứ tự thời gian. Mỗi khoảng 1, 5, 30 hoặc 120 phút trả bản ghi cuối nếu có. |
+| `GET /api/v1/telemetry/recent?device_id=esp8266&range=1w` | Cửa sổ của biểu đồ. `range` nhận `1h`, `1d`, `1w` hoặc `1m` (30 ngày). API trả `from`, `to`, `bucket_seconds` và `readings` theo thứ tự thời gian. API trả thêm `total_readings` là tổng bản ghi trong khoảng. Đến 1.000 bản ghi, mỗi bản ghi là một điểm. Trên mức đó, API trả tối đa 1.000 điểm đại diện theo mật độ bản ghi. `bucket_seconds` được giữ để tương thích và để giao diện nhận biết khoảng trống. |
 | `GET /api/v1/devices/esp32_cam_01/image/latest` | Ảnh và kết quả AI mới nhất của camera. Trả `204` nếu camera chưa có kết quả. |
 | `WSS /ws/dashboard` | Bản đo trực tiếp và sự kiện có ảnh phân tích mới. Dashboard dùng ID thiết bị để lọc bản đo đang xem. |
 

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"CentralServer/internal/auth"
+	"CentralServer/internal/store"
 	"CentralServer/internal/telemetry"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -36,7 +37,6 @@ type testTelemetryHistory struct {
 	deviceID string
 	limit    int64
 	duration time.Duration
-	bucket   time.Duration
 }
 
 func (s *testTelemetryHistory) GetRecentByDevice(_ context.Context, deviceID string, limit int64) ([]bson.M, error) {
@@ -44,9 +44,9 @@ func (s *testTelemetryHistory) GetRecentByDevice(_ context.Context, deviceID str
 	return []bson.M{}, nil
 }
 
-func (s *testTelemetryHistory) GetWindowByDevice(_ context.Context, deviceID string, from, to time.Time, bucket time.Duration) ([]telemetry.SensorReading, error) {
-	s.deviceID, s.duration, s.bucket = deviceID, to.Sub(from), bucket
-	return []telemetry.SensorReading{}, nil
+func (s *testTelemetryHistory) GetWindowByDevice(_ context.Context, deviceID string, from, to time.Time) (store.TelemetryWindow, error) {
+	s.deviceID, s.duration = deviceID, to.Sub(from)
+	return store.TelemetryWindow{Readings: []telemetry.SensorReading{}}, nil
 }
 
 func TestGetTelemetryWindow(t *testing.T) {
@@ -66,7 +66,7 @@ func TestGetTelemetryWindow(t *testing.T) {
 			response := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodGet, "/api/v1/telemetry/recent?device_id=esp8266&range="+tt.period, nil)
 			handler.GetRecentTelemetry(response, request)
-			if response.Code != http.StatusOK || history.deviceID != "esp8266" || history.duration != tt.duration || history.bucket != tt.bucket {
+			if response.Code != http.StatusOK || history.deviceID != "esp8266" || history.duration != tt.duration {
 				t.Fatalf("status = %d, query = %+v", response.Code, history)
 			}
 			var body struct {

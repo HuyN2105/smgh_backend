@@ -103,36 +103,47 @@ func (r *TelemetryRepo) GetRecentByDevice(ctx context.Context, deviceID string, 
 	return results, nil
 }
 
-// GetWindowByDevice lấy bản ghi cuối của mỗi khoảng lấy mẫu trong cửa sổ thời gian.
-func (r *TelemetryRepo) GetWindowByDevice(ctx context.Context, deviceID string, from, to time.Time, bucket time.Duration) ([]telemetry.SensorReading, error) {
-	// Cùng định dạng UTC+7 với timestamp đã lưu, để tận dụng chỉ mục theo thiết bị và thời gian.
-	boundaries := bson.A{}
-	for t := from.Truncate(bucket); !t.After(to); t = t.Add(bucket) {
-		boundaries = append(boundaries, telemetry.FormatSensorTime(t))
-	}
-	boundaries = append(boundaries, telemetry.FormatSensorTime(to.Truncate(bucket).Add(bucket)))
+// TelemetryWindow gồm số bản ghi trước khi lấy mẫu và các điểm trả về cho biểu đồ.
+type TelemetryWindow struct {
+	Total    int64                     `json:"total_readings"`
+	Readings []telemetry.SensorReading `json:"readings"`
+}
+
+// GetWindowByDevice giữ từng bản ghi khi cửa sổ có tối đa 1.000 mẫu.
+// Với dữ liệu dày hơn, MongoDB chia nhóm theo số bản ghi và chọn mẫu cuối mỗi nhóm.
+func (r *TelemetryRepo) GetWindowByDevice(ctx context.Context, deviceID string, from, to time.Time) (TelemetryWindow, error) {
+	const maxPoints = 1000
+	filter := bson.M{"device_id": deviceID, "timestamp": bson.M{
+		"$gte": telemetry.FormatSensorTime(from), "$lte": telemetry.FormatSensorTime(to),
+	}}
+	// _id phân biệt các bản ghi có cùng timestamp (độ phân giải một giây).
+	order := bson.D{{Key: "timestamp", Value: "$timestamp"}, {Key: "id", Value: "$_id"}}
+	sample := bson.D{{Key: "order", Value: order}, {Key: "device_id", Value: "$device_id"},
+		{Key: "timestamp", Value: "$timestamp"}, {Key: "metrics", Value: "$metrics"}}
 	pipeline := mongo.Pipeline{
-		{{Key: "$match", Value: bson.M{"device_id": deviceID, "timestamp": bson.M{
-			"$gte": telemetry.FormatSensorTime(from), "$lte": telemetry.FormatSensorTime(to),
-		}}}},
-		{{Key: "$sort", Value: bson.D{{Key: "timestamp", Value: -1}}}},
-		{{Key: "$bucket", Value: bson.M{
-			"groupBy": "$timestamp", "boundaries": boundaries,
-			"output": bson.M{
-				"device_id": bson.M{"$first": "$device_id"},
-				"timestamp": bson.M{"$first": "$timestamp"},
-				"metrics":   bson.M{"$first": "$metrics"},
-			},
+		{{Key: "$match", Value: filter}},
+		{{Key: "$bucketAuto", Value: bson.M{
+			"groupBy": order, "buckets": maxPoints,
+			"output": bson.M{"count": bson.M{"$sum": 1}, "reading": bson.M{"$max": sample}},
 		}}},
-		{{Key: "$sort", Value: bson.D{{Key: "timestamp", Value: 1}}}},
+		{{Key: "$sort", Value: bson.M{"_id.min": 1}}},
 	}
 	cursor, err := r.coll.Aggregate(ctx, pipeline)
 	if err != nil {
-		return nil, err
+		return TelemetryWindow{}, err
 	}
-	readings := make([]telemetry.SensorReading, 0)
-	if err := cursor.All(ctx, &readings); err != nil {
-		return nil, err
+	defer cursor.Close(ctx)
+	result := TelemetryWindow{Readings: make([]telemetry.SensorReading, 0)}
+	for cursor.Next(ctx) {
+		var group struct {
+			Count   int64                   `bson:"count"`
+			Reading telemetry.SensorReading `bson:"reading"`
+		}
+		if err := cursor.Decode(&group); err != nil {
+			return TelemetryWindow{}, err
+		}
+		result.Total += group.Count
+		result.Readings = append(result.Readings, group.Reading)
 	}
-	return readings, nil
+	return result, cursor.Err()
 }
