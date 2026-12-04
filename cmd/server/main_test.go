@@ -1,3 +1,8 @@
+//
+// Description: Kiểm thử trạng thái HTTP, nội dung phản hồi và Cache-Control của endpoint
+// /health cho hai phương thức GET và HEAD.
+//
+
 package main
 
 import (

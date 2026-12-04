@@ -1,8 +1,14 @@
+//
+// Description: Lưu và truy xuất kết quả phân tích ảnh gần nhất của từng camera
+// trong MongoDB, đồng thời gắn ngày hết hạn khi ghi kết quả.
+//
+
 package store
 
 import (
 	"context"
 	"errors"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -26,6 +32,7 @@ type ImageAnalysis struct {
 	Diseases        []string         `bson:"diseases" json:"diseases"`
 	Detections      []ImageDetection `bson:"detections" json:"detections"`
 	BBoxImageBase64 string           `bson:"bbox_image_base64" json:"bbox_image_base64"`
+	ExpiresAt       time.Time        `bson:"expires_at" json:"-"`
 }
 
 type ImageAnalysisRepo struct {
@@ -37,6 +44,7 @@ func NewImageAnalysisRepo(db *DB) *ImageAnalysisRepo {
 }
 
 func (r *ImageAnalysisRepo) SaveLatest(ctx context.Context, analysis ImageAnalysis) error {
+	analysis.ExpiresAt = retentionExpiry(time.Now())
 	_, err := r.coll.ReplaceOne(ctx, bson.D{{Key: "_id", Value: analysis.DeviceID}}, analysis,
 		options.Replace().SetUpsert(true))
 	return err

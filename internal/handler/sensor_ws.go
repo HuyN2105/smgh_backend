@@ -21,8 +21,6 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const DateTimeLayout = "2006/01/02 15:04:05"
-
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
 		return true
@@ -75,9 +73,7 @@ func HandleSensorWS(hub *telemetry.Hub, validator *auth.TokenValidator) http.Han
 			}
 
 			reading.DeviceID = claims.DeviceID
-			if reading.Timestamp == "" {
-				reading.Timestamp = time.Now().Format(DateTimeLayout)
-			}
+			reading.Timestamp = telemetry.NormalizeSensorTimestamp(reading.Timestamp, time.Now())
 
 			if hub.Push(reading) {
 				accepted++

@@ -16,13 +16,12 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-const DateTimeLayout = "2006/01/02 15:04:05"
-
 type TelemetryDoc struct {
 	DeviceID  string             `bson:"device_id"`
 	Timestamp string             `bson:"timestamp"`
 	Metrics   map[string]float64 `bson:"metrics"`
 	CreatedAt string             `bson:"created_at"`
+	ExpiresAt time.Time          `bson:"expires_at"`
 }
 
 type TelemetryRepo struct {
@@ -54,19 +53,22 @@ func (r *TelemetryRepo) InsertBatch(ctx context.Context, readings []telemetry.Se
 	}
 
 	docs := make([]any, len(readings))
-	nowStr := time.Now().Format(DateTimeLayout)
+	now := time.Now()
+	createdAt := telemetry.FormatSensorCreatedAt(now)
+	expiresAt := retentionExpiry(now)
 
 	for i, rd := range readings {
 		ts := rd.Timestamp
 		if ts == "" {
-			ts = nowStr
+			ts = telemetry.FormatSensorTime(now)
 		}
 
 		docs[i] = TelemetryDoc{
 			DeviceID:  rd.DeviceID,
 			Timestamp: ts,
 			Metrics:   rd.Metrics,
-			CreatedAt: nowStr,
+			CreatedAt: createdAt,
+			ExpiresAt: expiresAt,
 		}
 	}
 
@@ -79,6 +81,7 @@ func (r *TelemetryRepo) GetRecentByDevice(ctx context.Context, deviceID string, 
 	filter := bson.M{"device_id": deviceID}
 	opts := options.Find().
 		SetSort(bson.D{{Key: "timestamp", Value: -1}}). // Sắp xếp mới nhất lên đầu
+		SetProjection(bson.D{{Key: "expires_at", Value: 0}}).
 		SetLimit(limit)
 
 	cursor, err := r.coll.Find(ctx, filter, opts)

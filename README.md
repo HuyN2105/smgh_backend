@@ -13,6 +13,12 @@
 
 Dashboard đọc công khai. Gửi telemetry và ảnh cần JWT của thiết bị. Cấp JWT cần khóa quản trị riêng.
 
+## Thời hạn lưu dữ liệu
+
+MongoDB tự xóa bản ghi trong `sensor_telemetry` và `camera_image_analysis` sau 3 tháng theo lịch. Bản ghi mới có `expires_at` dạng BSON Date, tính từ lúc CentralServer ghi. Collection `devices` được giữ để các thiết bị đã đăng ký tiếp tục xuất hiện trên dashboard.
+
+CentralServer tạo chỉ mục TTL và bổ sung `expires_at` cho bản ghi cũ khi khởi động. Với dữ liệu cũ, telemetry dùng `created_at` theo UTC và ảnh dùng `timestamp` theo giờ Việt Nam. Bản ghi thiếu ngày hoặc sai định dạng được giữ lại. MongoDB xóa bản ghi trong nền sau khi đến hạn.
+
 ## Cấu hình CentralServer
 
 Dùng phiên bản Go ghi trong [go.mod](go.mod). Đặt biến trong môi trường chạy tiến trình hoặc trong phần **Environment** của dịch vụ Render.
@@ -75,7 +81,7 @@ Mỗi bản đo là một WebSocket text frame JSON, tối đa 4 KiB.
 }
 ```
 
-Các giá trị trong `metrics` là số. `timestamp` dùng định dạng `yyyy/mm/dd hh:mm:ss`. Có thể bỏ trường này để server dùng thời điểm nhận gói. ID thiết bị lấy từ JWT. Firmware có thể dùng chức năng tự kết nối lại của thư viện WebSocket khi mất mạng.
+Các giá trị trong `metrics` là số. Nếu thiết bị gửi `timestamp` dạng RFC 3339 (ví dụ `2026-12-02T01:30:00Z`), server đổi sang giờ Việt Nam (UTC+7) và trả `2026/12/02 08:30:00` qua API và WebSocket. Với định dạng cũ `yyyy/mm/dd hh:mm:ss`, thiết bị cần gửi sẵn giờ Việt Nam vì server giữ nguyên chuỗi không có múi giờ. Có thể bỏ trường này để server dùng giờ nhận gói theo UTC+7. Trường `created_at` của bản ghi mới lưu kèm độ lệch `+07:00`. Thay đổi này áp dụng cho dữ liệu ghi mới. ID thiết bị lấy từ JWT. Firmware có thể dùng chức năng tự kết nối lại của thư viện WebSocket khi mất mạng.
 
 ## ESP32 camera · Gửi ảnh
 

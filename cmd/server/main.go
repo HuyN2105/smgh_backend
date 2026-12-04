@@ -60,6 +60,7 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("server stage=telemetry_index outcome=ready")
+	go configureRetention(ctx, mongoDB)
 
 	var aiClient *upstream.AIClient
 	if cfg.AIServerURL != "" {
@@ -124,6 +125,28 @@ func main() {
 		return
 	}
 	logger.Info("server stage=http_shutdown outcome=complete")
+}
+
+func configureRetention(ctx context.Context, db *store.DB) {
+	logger := utils.Logger{}
+	for ctx.Err() == nil {
+		attemptCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		err := db.EnsureRetention(attemptCtx)
+		cancel()
+		if err == nil {
+			logger.Info("server stage=mongo_retention outcome=ready retention_months=3")
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		logger.Error("server stage=mongo_retention outcome=failed retry_in=1m error=" + err.Error())
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
 }
 
 func health(w http.ResponseWriter, r *http.Request) {

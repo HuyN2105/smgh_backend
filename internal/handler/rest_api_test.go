@@ -1,3 +1,8 @@
+//
+// Description: Kiểm thử việc từ chối truy vấn lịch sử thiếu ID thiết bị hoặc dùng ID all,
+// cùng các trường hợp đăng ký thiếu khóa quản trị hoặc dùng ID dành riêng.
+//
+
 package handler
 
 import (

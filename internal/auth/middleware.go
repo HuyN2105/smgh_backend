@@ -1,6 +1,8 @@
+//
 // Created by HuyN on 2026/11/12.
 // File middleware.go cung cấp HTTP middleware sử dụng TokenValidator để xác thực JWT
 // từ header Authorization và đính kèm device_id vào request context.
+//
 
 package auth
 

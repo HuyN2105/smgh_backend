@@ -1,3 +1,8 @@
+//
+// Description: Kiểm thử cách phân biệt lỗi xác thực, chuyển tiếp ảnh đến AI Server,
+// phát thông báo cho Dashboard và đọc lại kết quả khi AI Server không khả dụng.
+//
+
 package handler
 
 import (
