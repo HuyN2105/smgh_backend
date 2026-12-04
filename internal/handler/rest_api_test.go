@@ -6,12 +6,18 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"CentralServer/internal/auth"
+	"CentralServer/internal/telemetry"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestGetRecentTelemetryRequiresSingleDevice(t *testing.T) {
@@ -23,6 +29,72 @@ func TestGetRecentTelemetryRequiresSingleDevice(t *testing.T) {
 		if response.Code != http.StatusBadRequest {
 			t.Errorf("query %q: got status %d, want 400", query, response.Code)
 		}
+	}
+}
+
+type testTelemetryHistory struct {
+	deviceID string
+	limit    int64
+	duration time.Duration
+	bucket   time.Duration
+}
+
+func (s *testTelemetryHistory) GetRecentByDevice(_ context.Context, deviceID string, limit int64) ([]bson.M, error) {
+	s.deviceID, s.limit = deviceID, limit
+	return []bson.M{}, nil
+}
+
+func (s *testTelemetryHistory) GetWindowByDevice(_ context.Context, deviceID string, from, to time.Time, bucket time.Duration) ([]telemetry.SensorReading, error) {
+	s.deviceID, s.duration, s.bucket = deviceID, to.Sub(from), bucket
+	return []telemetry.SensorReading{}, nil
+}
+
+func TestGetTelemetryWindow(t *testing.T) {
+	for _, tt := range []struct {
+		period   string
+		duration time.Duration
+		bucket   time.Duration
+	}{
+		{"1h", time.Hour, time.Minute},
+		{"1d", 24 * time.Hour, 5 * time.Minute},
+		{"1w", 7 * 24 * time.Hour, 30 * time.Minute},
+		{"1m", 30 * 24 * time.Hour, 2 * time.Hour},
+	} {
+		t.Run(tt.period, func(t *testing.T) {
+			history := &testTelemetryHistory{}
+			handler := NewRestHandler(history, nil, nil, "")
+			response := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/telemetry/recent?device_id=esp8266&range="+tt.period, nil)
+			handler.GetRecentTelemetry(response, request)
+			if response.Code != http.StatusOK || history.deviceID != "esp8266" || history.duration != tt.duration || history.bucket != tt.bucket {
+				t.Fatalf("status = %d, query = %+v", response.Code, history)
+			}
+			var body struct {
+				From          time.Time                 `json:"from"`
+				To            time.Time                 `json:"to"`
+				BucketSeconds int                       `json:"bucket_seconds"`
+				Readings      []telemetry.SensorReading `json:"readings"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body.To.Sub(body.From) != tt.duration ||
+				body.BucketSeconds != int(tt.bucket/time.Second) || body.Readings == nil || len(body.Readings) != 0 {
+				t.Fatalf("unexpected chart response: %s (%v)", response.Body.String(), err)
+			}
+		})
+	}
+}
+
+func TestTelemetryRangeKeepsRecentAPICompatible(t *testing.T) {
+	history := &testTelemetryHistory{}
+	handler := NewRestHandler(history, nil, nil, "")
+	response := httptest.NewRecorder()
+	handler.GetRecentTelemetry(response, httptest.NewRequest(http.MethodGet, "/api/v1/telemetry/recent?device_id=esp8266&limit=60", nil))
+	if response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != "[]" || history.limit != 60 {
+		t.Fatalf("unexpected recent response: %d %s", response.Code, response.Body.String())
+	}
+	response = httptest.NewRecorder()
+	handler.GetRecentTelemetry(response, httptest.NewRequest(http.MethodGet, "/api/v1/telemetry/recent?device_id=esp8266&range=2d", nil))
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported range returned status %d", response.Code)
 	}
 }
 

@@ -13,9 +13,9 @@ const sensorTimeLayout = "2006/01/02 15:04:05"
 var vietnamTime = time.FixedZone("UTC+7", 7*60*60)
 
 type SensorReading struct {
-	DeviceID  string             `json:"device_id"`
-	Timestamp string             `json:"timestamp"`
-	Metrics   map[string]float64 `json:"metrics"`
+	DeviceID  string             `json:"device_id" bson:"device_id"`
+	Timestamp string             `json:"timestamp" bson:"timestamp"`
+	Metrics   map[string]float64 `json:"metrics" bson:"metrics"`
 }
 
 // FormatSensorTime giữ định dạng mà API và Dashboard dùng cho timestamp.

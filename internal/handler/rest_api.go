@@ -7,6 +7,7 @@
 package handler
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -16,20 +17,29 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"CentralServer/internal/auth"
 	"CentralServer/internal/store"
+	"CentralServer/internal/telemetry"
 	"CentralServer/utils"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
+type telemetryHistory interface {
+	GetRecentByDevice(ctx context.Context, deviceID string, limit int64) ([]bson.M, error)
+	GetWindowByDevice(ctx context.Context, deviceID string, from, to time.Time, bucket time.Duration) ([]telemetry.SensorReading, error)
+}
+
 type RestHandler struct {
-	telemetryRepo   *store.TelemetryRepo
+	telemetryRepo   telemetryHistory
 	deviceRepo      *store.DeviceRepo
 	tokens          *auth.TokenValidator
 	registrationKey string
 }
 
-func NewRestHandler(tRepo *store.TelemetryRepo, dRepo *store.DeviceRepo, tokens *auth.TokenValidator, registrationKey string) *RestHandler {
+func NewRestHandler(tRepo telemetryHistory, dRepo *store.DeviceRepo, tokens *auth.TokenValidator, registrationKey string) *RestHandler {
 	return &RestHandler{
 		telemetryRepo:   tRepo,
 		deviceRepo:      dRepo,
@@ -60,10 +70,15 @@ func (h *RestHandler) ListDevices(w http.ResponseWriter, r *http.Request) {
 
 // GetRecentTelemetry trả về dữ liệu lịch sử cho biểu đồ Next.js
 func (h *RestHandler) GetRecentTelemetry(w http.ResponseWriter, r *http.Request) {
-	deviceID := strings.TrimSpace(r.URL.Query().Get("device_id"))
+	query := r.URL.Query()
+	deviceID := strings.TrimSpace(query.Get("device_id"))
 	if deviceID == "" || deviceID == "all" {
 		utils.Logger{}.Warn("telemetry_history stage=validate status=400 reason=invalid_device_id")
 		http.Error(w, "Cần cung cấp device_id của một thiết bị", http.StatusBadRequest)
+		return
+	}
+	if period := query.Get("range"); period != "" {
+		h.getTelemetryWindow(w, r, deviceID, period)
 		return
 	}
 
@@ -84,6 +99,45 @@ func (h *RestHandler) GetRecentTelemetry(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(data); err != nil {
 		utils.Logger{}.Warn(fmt.Sprintf("telemetry_history stage=response_write device_id=%q error_type=%T", deviceID, err))
+	}
+}
+
+func (h *RestHandler) getTelemetryWindow(w http.ResponseWriter, r *http.Request, deviceID, period string) {
+	var duration, bucket time.Duration
+	switch period {
+	case "1h":
+		duration, bucket = time.Hour, time.Minute
+	case "1d":
+		duration, bucket = 24*time.Hour, 5*time.Minute
+	case "1w":
+		duration, bucket = 7*24*time.Hour, 30*time.Minute
+	case "1m":
+		duration, bucket = 30*24*time.Hour, 2*time.Hour
+	default:
+		http.Error(w, "range phải là 1h, 1d, 1w hoặc 1m", http.StatusBadRequest)
+		return
+	}
+
+	to := time.Now().UTC().Truncate(time.Second)
+	from := to.Add(-duration)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	readings, err := h.telemetryRepo.GetWindowByDevice(ctx, deviceID, from, to, bucket)
+	if err != nil {
+		utils.Logger{}.Error(fmt.Sprintf("telemetry_history stage=mongo_read status=500 device_id=%q range=%s error_type=%T", deviceID, period, err))
+		http.Error(w, "Lỗi truy vấn dữ liệu", http.StatusInternalServerError)
+		return
+	}
+
+	response := struct {
+		From          time.Time                 `json:"from"`
+		To            time.Time                 `json:"to"`
+		BucketSeconds int                       `json:"bucket_seconds"`
+		Readings      []telemetry.SensorReading `json:"readings"`
+	}{from, to, int(bucket / time.Second), readings}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		utils.Logger{}.Warn(fmt.Sprintf("telemetry_history stage=response_write error_type=%T", err))
 	}
 }
 

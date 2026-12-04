@@ -102,3 +102,37 @@ func (r *TelemetryRepo) GetRecentByDevice(ctx context.Context, deviceID string, 
 
 	return results, nil
 }
+
+// GetWindowByDevice lấy bản ghi cuối của mỗi khoảng lấy mẫu trong cửa sổ thời gian.
+func (r *TelemetryRepo) GetWindowByDevice(ctx context.Context, deviceID string, from, to time.Time, bucket time.Duration) ([]telemetry.SensorReading, error) {
+	// Cùng định dạng UTC+7 với timestamp đã lưu, để tận dụng chỉ mục theo thiết bị và thời gian.
+	boundaries := bson.A{}
+	for t := from.Truncate(bucket); !t.After(to); t = t.Add(bucket) {
+		boundaries = append(boundaries, telemetry.FormatSensorTime(t))
+	}
+	boundaries = append(boundaries, telemetry.FormatSensorTime(to.Truncate(bucket).Add(bucket)))
+	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: bson.M{"device_id": deviceID, "timestamp": bson.M{
+			"$gte": telemetry.FormatSensorTime(from), "$lte": telemetry.FormatSensorTime(to),
+		}}}},
+		{{Key: "$sort", Value: bson.D{{Key: "timestamp", Value: -1}}}},
+		{{Key: "$bucket", Value: bson.M{
+			"groupBy": "$timestamp", "boundaries": boundaries,
+			"output": bson.M{
+				"device_id": bson.M{"$first": "$device_id"},
+				"timestamp": bson.M{"$first": "$timestamp"},
+				"metrics":   bson.M{"$first": "$metrics"},
+			},
+		}}},
+		{{Key: "$sort", Value: bson.D{{Key: "timestamp", Value: 1}}}},
+	}
+	cursor, err := r.coll.Aggregate(ctx, pipeline)
+	if err != nil {
+		return nil, err
+	}
+	readings := make([]telemetry.SensorReading, 0)
+	if err := cursor.All(ctx, &readings); err != nil {
+		return nil, err
+	}
+	return readings, nil
+}
