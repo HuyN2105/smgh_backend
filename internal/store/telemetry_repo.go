@@ -118,12 +118,13 @@ func (r *TelemetryRepo) GetWindowByDevice(ctx context.Context, deviceID string, 
 	}}
 	// _id phân biệt các bản ghi có cùng timestamp (độ phân giải một giây).
 	order := bson.D{{Key: "timestamp", Value: "$timestamp"}, {Key: "id", Value: "$_id"}}
-	sample := bson.D{{Key: "order", Value: order}, {Key: "device_id", Value: "$device_id"},
+	sample := bson.D{{Key: "order", Value: "$windowOrder"}, {Key: "device_id", Value: "$device_id"},
 		{Key: "timestamp", Value: "$timestamp"}, {Key: "metrics", Value: "$metrics"}}
 	pipeline := mongo.Pipeline{
 		{{Key: "$match", Value: filter}},
+		{{Key: "$addFields", Value: bson.M{"windowOrder": order}}},
 		{{Key: "$bucketAuto", Value: bson.M{
-			"groupBy": order, "buckets": maxPoints,
+			"groupBy": "$windowOrder", "buckets": maxPoints,
 			"output": bson.M{"count": bson.M{"$sum": 1}, "reading": bson.M{"$max": sample}},
 		}}},
 		{{Key: "$sort", Value: bson.M{"_id.min": 1}}},
