@@ -44,7 +44,7 @@ func (h *Hub) Start(workerCount int) {
 		h.wg.Add(1)
 		go h.worker()
 	}
-	utils.Logger{}.Info(fmt.Sprintf("telemetry_hub stage=started workers=%d queue_capacity=%d", workerCount, cap(h.inboundChan)))
+	utils.Logger{}.Info("telemetry_hub", "stage", "started", "workers", workerCount, "queue_capacity", cap(h.inboundChan))
 }
 
 func (h *Hub) Push(reading SensorReading) bool {
@@ -63,15 +63,28 @@ func (h *Hub) worker() {
 	batch := make([]SensorReading, 0, maxBatchSize)
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+	logger := utils.Logger{}
+	var stored int
+	var nextSummary time.Time
 
 	flush := func() {
 		if len(batch) == 0 {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		started := time.Now()
 		if err := h.store.InsertBatch(ctx, batch); err != nil {
-			utils.Logger{}.Error(fmt.Sprintf("telemetry_hub stage=mongo_write outcome=failed batch_size=%d queue_depth=%d error_type=%T",
-				len(batch), len(h.inboundChan), err))
+			logger.Error("telemetry_hub", "stage", "mongo_write", "outcome", "failed", "batch_size", len(batch),
+				"queue_depth", len(h.inboundChan), "error_type", fmt.Sprintf("%T", err))
+		} else {
+			stored += len(batch)
+			logger.Debug("telemetry_hub", "stage", "mongo_write", "outcome", "stored", "batch_size", len(batch),
+				"duration_ms", time.Since(started).Milliseconds())
+			if !started.Before(nextSummary) {
+				logger.Info("telemetry_hub", "stage", "mongo_write_summary", "stored", stored, "queue_depth", len(h.inboundChan))
+				stored = 0
+				nextSummary = started.Add(30 * time.Second)
+			}
 		}
 		cancel()
 		batch = batch[:0] // Retain memory allocations
@@ -102,5 +115,5 @@ func (h *Hub) worker() {
 func (h *Hub) Stop() {
 	close(h.shutdown)
 	h.wg.Wait()
-	utils.Logger{}.Info(fmt.Sprintf("telemetry_hub stage=stopped pending_readings=%d", len(h.inboundChan)))
+	utils.Logger{}.Info("telemetry_hub", "stage", "stopped", "pending_readings", len(h.inboundChan))
 }

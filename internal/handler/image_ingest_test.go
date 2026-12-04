@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,10 +30,10 @@ func TestImageUploadLogsUnauthorizedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousStdout := os.Stdout
-	os.Stdout = logFile
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logFile, nil)))
 	t.Cleanup(func() {
-		os.Stdout = previousStdout
+		slog.SetDefault(previousLogger)
 		_ = logFile.Close()
 	})
 
@@ -61,6 +62,7 @@ func TestImageUploadLogsUnauthorizedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := NewImageHandler(upstream.NewAIClient(ai.URL), validator, nil, nil)
+	loggedHandler := LogREST("/api/v1/devices/image", handler)
 
 	for _, test := range []struct {
 		name    string
@@ -77,12 +79,12 @@ func TestImageUploadLogsUnauthorizedSource(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			request := httptest.NewRequest(http.MethodPost, "/api/v1/devices/image", strings.NewReader("private image content"))
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/devices/image?token=private_query", strings.NewReader("private image content"))
 			if test.token != "" {
 				request.Header.Set("Authorization", "Bearer "+test.token)
 			}
 			response := httptest.NewRecorder()
-			handler.ServeHTTP(response, request)
+			loggedHandler.ServeHTTP(response, request)
 			requestID := response.Header().Get("X-Request-ID")
 			if response.Code != http.StatusUnauthorized || requestID == "" {
 				t.Fatalf("status = %d, request ID = %q", response.Code, requestID)
@@ -92,10 +94,12 @@ func TestImageUploadLogsUnauthorizedSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			output := string(logs[offset:])
-			if !strings.Contains(output, test.wantLog) || !strings.Contains(output, "request_id="+requestID) {
+			if !strings.Contains(output, test.wantLog) ||
+				!strings.Contains(output, "msg=http") ||
+				strings.Count(output, "request_id="+requestID) < 2 {
 				t.Fatalf("unexpected diagnostic log: %q", output)
 			}
-			for _, sensitive := range []string{validToken, wrongToken, expiredToken, string(secret), "private upstream details", "private image content"} {
+			for _, sensitive := range []string{validToken, wrongToken, expiredToken, string(secret), "private_query", "private upstream details", "private image content"} {
 				if strings.Contains(output, sensitive) {
 					t.Fatal("diagnostic log contains sensitive data")
 				}

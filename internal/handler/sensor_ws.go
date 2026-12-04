@@ -7,6 +7,7 @@
 package handler
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ var upgrader = websocket.Upgrader{
 
 func HandleSensorWS(hub *telemetry.Hub, validator *auth.TokenValidator) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		logger := utils.Logger{}
+		logger := utils.Logger{}.With("connection_id", rand.Text())
 		token := r.URL.Query().Get("token")
 		if token == "" {
 			token = r.Header.Get("Authorization")
@@ -37,29 +38,29 @@ func HandleSensorWS(hub *telemetry.Hub, validator *auth.TokenValidator) http.Han
 
 		claims, err := validator.ParseAndValidate(token)
 		if err != nil {
-			logger.Warn(fmt.Sprintf("sensor_ws stage=auth status=401 reason=%s", err.Error()))
+			logger.Warn("sensor_ws", "stage", "auth", "status", 401, "reason", err.Error())
 			http.Error(w, "Unauthorized "+err.Error(), http.StatusUnauthorized)
 			return
 		}
 
-		device := fmt.Sprintf("device_id=%q", claims.DeviceID)
+		logger = logger.With("device_id", claims.DeviceID)
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
-			logger.Warn(fmt.Sprintf("sensor_ws stage=upgrade %s error_type=%T", device, err))
+			logger.Warn("sensor_ws", "stage", "upgrade", "error_type", fmt.Sprintf("%T", err))
 			return
 		}
 		defer conn.Close()
 
 		conn.SetReadLimit(4096) // Limit the size of incoming messages to 4KB
-		logger.Info("sensor_ws stage=connected " + device)
+		logger.Info("sensor_ws", "stage", "connected")
 		started := time.Now()
 		var accepted, invalid, dropped int
 
 		for {
 			_, msg, err := conn.ReadMessage()
 			if err != nil {
-				logger.Info(fmt.Sprintf("sensor_ws stage=disconnected %s %s duration=%s accepted=%d invalid=%d dropped=%d",
-					device, websocketErrorDetails(err), time.Since(started).Round(time.Millisecond), accepted, invalid, dropped))
+				logger.Info("sensor_ws", "stage", "disconnected", "detail", websocketErrorDetails(err),
+					"duration_ms", time.Since(started).Milliseconds(), "accepted", accepted, "invalid", invalid, "dropped", dropped)
 				break
 			}
 
@@ -67,7 +68,7 @@ func HandleSensorWS(hub *telemetry.Hub, validator *auth.TokenValidator) http.Han
 			if err := json.Unmarshal(msg, &reading); err != nil {
 				invalid++
 				if invalid == 1 {
-					logger.Warn(fmt.Sprintf("sensor_ws stage=decode %s reason=invalid_json error_type=%T", device, err))
+					logger.Warn("sensor_ws", "stage", "decode", "reason", "invalid_json", "error_type", fmt.Sprintf("%T", err))
 				}
 				continue
 			}
@@ -77,10 +78,14 @@ func HandleSensorWS(hub *telemetry.Hub, validator *auth.TokenValidator) http.Han
 
 			if hub.Push(reading) {
 				accepted++
+				if accepted == 1 || accepted%100 == 0 {
+					logger.Info("sensor_ws", "stage", "enqueue", "accepted", accepted, "invalid", invalid, "dropped", dropped)
+				}
+				logger.Debug("sensor_ws", "stage", "reading_received", "message_bytes", len(msg), "metric_count", len(reading.Metrics))
 			} else {
 				dropped++
 				if dropped == 1 {
-					logger.Warn("sensor_ws stage=enqueue reason=queue_full " + device)
+					logger.Warn("sensor_ws", "stage", "enqueue", "reason", "queue_full")
 				}
 			}
 		}

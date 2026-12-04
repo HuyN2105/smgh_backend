@@ -31,6 +31,7 @@ Dùng phiên bản Go ghi trong [go.mod](go.mod). Đặt biến trong môi trư�
 | `JWT_SECRET` | Khóa ký và xác thực JWT thiết bị. |
 | `DEVICE_REGISTRATION_KEY` | Khóa ngẫu nhiên riêng cho người cấp JWT. Route đăng ký trả `503` nếu biến này trống. |
 | `AI_SERVER_URL` | URL HTTPS gốc của tunnel Ngrok. Để trống khi tắt phân tích ảnh. |
+| `LOG_LEVEL` | Mặc định `info`. Đặt `debug` để xem thêm từng gói cảm biến, lô ghi MongoDB, lượt phát dữ liệu và frame WebSocket đã gửi. |
 
 CentralServer đọc biến môi trường của tiến trình. Nếu lưu cấu hình trong `.env`, nạp các biến vào phiên shell trước khi chạy. Giữ bí mật ở môi trường chạy hoặc file cấu hình local được Git bỏ qua.
 
@@ -41,6 +42,16 @@ go run ./cmd/server
 ```
 
 Chạy kiểm tra bằng `go test ./...`. Bộ test ảnh dùng một HTTP server giả lập trên loopback.
+
+## Điểm truy cập IoT và AI
+
+| Bên gọi | Endpoint | Xác thực và dữ liệu gửi |
+| --- | --- | --- |
+| Người quản trị | `POST https://handshake.huyn.site/api/v1/devices/register` | Bearer `DEVICE_REGISTRATION_KEY`, JSON có `device_id`. |
+| ESP8266 | `wss://handshake.huyn.site/ws/sensors` | JWT của node cảm biến khi bắt tay, sau đó gửi khung văn bản JSON. |
+| ESP32 camera | `POST https://handshake.huyn.site/api/v1/devices/image` | Bearer JWT của camera, nội dung JPEG nhị phân. |
+| CentralServer | `POST <AI_SERVER_URL>/v1/predict/image` | Chuyển tiếp JWT của camera và nội dung ảnh sang Flask. |
+| Người vận hành AI | `GET <AI_SERVER_URL>/health` | Kiểm tra dịch vụ Flask qua tunnel. |
 
 ## Đăng ký thiết bị và cấp JWT
 
@@ -66,7 +77,7 @@ API lưu ID vào `devices._id` và trả `device_id` cùng `token`. Phản hồi
 
 Kết nối tới `wss://handshake.huyn.site/ws/sensors?token=DEVICE_JWT`. Firmware hỗ trợ đặt header cũng có thể gửi `Authorization: Bearer DEVICE_JWT` khi bắt tay WebSocket.
 
-Mỗi bản đo là một WebSocket text frame JSON, tối đa 4 KiB.
+Khi bắt tay thành công, CentralServer trả HTTP `101 Switching Protocols`. Nếu JWT thiếu, sai hoặc hết hạn, server trả `401` trước khi mở WebSocket. Mỗi bản đo là một thông điệp văn bản JSON, tối đa 4 KiB. Server ghi telemetry theo lô và không gửi thông báo xác nhận cho từng bản đo. Kiểm tra dữ liệu đã lưu bằng `GET /api/v1/telemetry/recent?device_id=esp8266&limit=1`.
 
 ```json
 {
@@ -87,18 +98,63 @@ Các giá trị trong `metrics` là số. Nếu thiết bị gửi `timestamp` d
 
 Gửi ảnh JPEG dạng nhị phân tới `POST https://handshake.huyn.site/api/v1/devices/image` với header `Content-Type: image/jpeg` và `Authorization: Bearer DEVICE_JWT` của camera. Giới hạn ảnh gửi lên là 15 MiB.
 
-CentralServer chuyển ảnh tới `POST /v1/predict/image` của Flask. Khi phân tích và lưu thành công, CentralServer trả JSON cho camera và phát sự kiện `image_analysis` qua WebSocket. Dashboard dùng sự kiện này để tải ảnh mới.
+```http
+POST /api/v1/devices/image HTTP/1.1
+Host: handshake.huyn.site
+Authorization: Bearer <JWT_cua_esp32_cam_01>
+Content-Type: image/jpeg
+```
+
+Đặt byte của tệp JPEG trực tiếp trong HTTP body. Khi phân tích và lưu thành công, CentralServer trả JSON kết quả cho camera và phát sự kiện `image_analysis` qua `/ws/dashboard`. Có thể đọc kết quả đã lưu qua `GET /api/v1/devices/esp32_cam_01/image/latest`.
 
 | Mã HTTP | Ý nghĩa |
 | --- | --- |
 | `200` | AI đã phân tích và CentralServer đã lưu kết quả. |
 | `401` | JWT thiếu, sai hoặc hết hạn. |
+| `400` hoặc mã `4xx` khác từ Flask | CentralServer chuyển mã trạng thái và nội dung nếu Flask trả JSON hợp lệ trong giới hạn phản hồi. |
 | `413` | Ảnh vượt giới hạn gửi lên. |
 | `502` | AI không truy cập được hoặc trả phản hồi không hợp lệ. |
 | `503` | Chưa cấu hình AI hoặc không lưu được kết quả. |
 | `504` | AI quá thời gian phản hồi. |
 
-Khi demo, bật Flask và Ngrok trên máy chạy AI, kiểm tra `GET /health` qua tunnel rồi đặt `AI_SERVER_URL` trên Render. Flask dùng `JWT_SECRET_KEY` cùng giá trị với `JWT_SECRET` trên Render. Xem [repo AI Server](https://github.com/strbw/PBL4_ai_server).
+## AI Server · Nhận ảnh và trả kết quả
+
+1. Bật Flask và mở tunnel Ngrok. Gọi `GET <AI_SERVER_URL>/health` để kiểm tra Flask qua tunnel.
+2. Đặt `AI_SERVER_URL` trên Render bằng URL HTTPS gốc của tunnel, ví dụ `https://example.ngrok-free.dev`. CentralServer tự nối `/v1/predict/image`.
+3. Đặt `JWT_SECRET_KEY` trên Flask cùng giá trị với `JWT_SECRET` trên CentralServer. Flask xác thực JWT HS256 của camera, đọc `device_id` trong payload và trả kết quả ngay trong phản hồi HTTP của yêu cầu phân tích.
+
+CentralServer gọi `POST <AI_SERVER_URL>/v1/predict/image` với các header sau. HTTP body là byte JPEG từ camera. Thời gian chờ của HTTP client là 10 giây, và JSON phản hồi tối đa 8 MiB.
+
+```http
+Authorization: Bearer <JWT_cua_esp32_cam_01>
+Content-Type: image/jpeg
+ngrok-skip-browser-warning: true
+```
+
+Ví dụ cấu trúc phản hồi Flask với HTTP `200 OK`. Giá trị `bbox_image_base64` bên dưới là chỗ điền Base64 của ảnh JPEG do Flask tạo.
+
+```json
+{
+  "image_id": "esp32_cam_01_20261204_083000",
+  "device_id": "esp32_cam_01",
+  "timestamp": "2026-12-04 08:30:00",
+  "status": "DISEASE_DETECTED",
+  "message": "Phát hiện bệnh: Leaf_Septoria",
+  "diseases": ["Leaf_Septoria"],
+  "detections": [
+    {
+      "class_id": 4,
+      "disease_name": "Leaf_Septoria",
+      "confidence": 0.7215,
+      "is_healthy": false,
+      "bbox": [110, 95, 290, 260]
+    }
+  ],
+  "bbox_image_base64": "<BASE64_JPEG>"
+}
+```
+
+`status` có thể là `DISEASE_DETECTED`, `HEALTHY` hoặc `NO_OBJECT`. CentralServer yêu cầu `bbox_image_base64` khác rỗng ở phản hồi `200`. Khi lưu kết quả, CentralServer dùng `device_id` đã xác thực từ JWT làm khóa camera. [Kho mã AI Server](https://github.com/strbw/PBL4_ai_server)
 
 ### Kiểm tra lỗi 401 khi gửi ảnh
 
@@ -115,16 +171,17 @@ Xem log CentralServer trên Render ngay sau khi ESP32 gửi ảnh. Có thể đ�
 
 ### Theo dõi CentralServer trên Render
 
-Trong **Logs**, tìm theo tiền tố hoặc trường `stage`:
+CentralServer ghi log có cấu trúc ra stdout. Trong **Logs** của Render, tìm theo `msg` hoặc `stage`. Dùng `request_id` để đối chiếu với header `X-Request-ID`, và `connection_id` để theo dõi từng phiên WebSocket.
 
 | Log | Nội dung |
 | --- | --- |
-| `server stage=` | Nạp cấu hình, kết nối MongoDB, chuẩn bị index, cổng HTTP và kết quả dừng server. |
-| `device_register`, `device_list`, `telemetry_history` | Cấp JWT, từ chối yêu cầu, truy vấn MongoDB hoặc lỗi gửi phản hồi. |
+| `server` | Nạp cấu hình, kết nối MongoDB, chuẩn bị index, cổng HTTP và kết quả dừng server. |
+| `http` | Phương thức, route, mã HTTP, số byte phản hồi và thời gian xử lý. Health check thành công xuất hiện ở mức `DEBUG`. |
+| `device_register`, `device_list`, `telemetry_history`, `image_latest` | Cấp JWT, tra cứu MongoDB, số bản ghi tìm được và lỗi gửi phản hồi. |
 | `sensor_ws` | Xác thực, kết nối, ngắt kết nối và số gói đưa vào hàng đợi, sai JSON hoặc bị bỏ do hàng đợi đầy. `accepted` là số gói vào hàng đợi. |
-| `telemetry_hub` | Số worker, lỗi ghi theo lô và số gói còn trong hàng đợi khi worker dừng. |
-| `dashboard_ws` | Vòng đời kết nối, lỗi đọc/ghi và client bị ngắt vì hàng đợi gửi đầy. |
-| `request_id=` | Các bước xử lý một lần gửi ảnh, từ xác thực qua gọi AI và lưu MongoDB đến trả phản hồi. |
+| `telemetry_hub` | Số worker, số bản ghi đã lưu, lỗi ghi theo lô và số gói còn trong hàng đợi khi worker dừng. |
+| `dashboard_ws` | Số kết nối, sự kiện ảnh đưa vào hàng đợi, frame gửi thành công và lỗi khi gửi hoặc đọc. |
+| `image_ingest` | Xác thực camera, gọi AI, mã phản hồi của Flask, lưu kết quả và trả phản hồi cho camera. |
 
 ## API đọc của dashboard
 

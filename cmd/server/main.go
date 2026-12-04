@@ -26,40 +26,41 @@ import (
 )
 
 func main() {
+	utils.ConfigureLogging()
 	logger := utils.Logger{}
 	cfg, err := config.Load()
 	if err != nil {
-		logger.Error("server stage=config outcome=failed reason=" + err.Error())
+		logger.Error("server", "stage", "config", "outcome", "failed", "reason", err.Error())
 		os.Exit(1)
 	}
-	logger.Info(fmt.Sprintf("server stage=config outcome=loaded ai_enabled=%t registration_enabled=%t", cfg.AIServerURL != "", cfg.DeviceRegistrationKey != ""))
+	logger.Info("server", "stage", "config", "outcome", "loaded", "ai_enabled", cfg.AIServerURL != "", "registration_enabled", cfg.DeviceRegistrationKey != "")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	// Storage & Outbound Clients
-	logger.Info("server stage=mongo_connect outcome=starting")
+	logger.Info("server", "stage", "mongo_connect", "outcome", "starting")
 	mongoDB, err := store.NewMongoDB(ctx, cfg.MongoURI, cfg.MongoDBName)
 	if err != nil {
-		logger.Error(fmt.Sprintf("server stage=mongo_connect outcome=failed error_type=%T", err))
+		logger.Error("server", "stage", "mongo_connect", "outcome", "failed", "error_type", fmt.Sprintf("%T", err))
 		os.Exit(1)
 	}
-	logger.Info("server stage=mongo_connect outcome=ready")
+	logger.Info("server", "stage", "mongo_connect", "outcome", "ready")
 	defer func() {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		if err := mongoDB.Close(shutCtx); err != nil {
-			logger.Error(fmt.Sprintf("server stage=mongo_disconnect outcome=failed error_type=%T", err))
+			logger.Error("server", "stage", "mongo_disconnect", "outcome", "failed", "error_type", fmt.Sprintf("%T", err))
 			return
 		}
-		logger.Info("server stage=mongo_disconnect outcome=complete")
+		logger.Info("server", "stage", "mongo_disconnect", "outcome", "complete")
 	}()
 
 	telemetryRepo, err := store.NewTelemetryRepo(ctx, mongoDB)
 	if err != nil {
-		logger.Error(fmt.Sprintf("server stage=telemetry_index outcome=failed error_type=%T", err))
+		logger.Error("server", "stage", "telemetry_index", "outcome", "failed", "error_type", fmt.Sprintf("%T", err))
 		os.Exit(1)
 	}
-	logger.Info("server stage=telemetry_index outcome=ready")
+	logger.Info("server", "stage", "telemetry_index", "outcome", "ready")
 	go configureRetention(ctx, mongoDB)
 
 	var aiClient *upstream.AIClient
@@ -68,7 +69,7 @@ func main() {
 	}
 	validator := auth.NewTokenValidator(cfg.JWTSecret)
 	if cfg.DeviceRegistrationKey == "" {
-		logger.Warn("Device registration is disabled because DEVICE_REGISTRATION_KEY is not set")
+		logger.Warn("server", "stage", "config", "reason", "device_registration_disabled")
 	}
 
 	// DeviceRepo và RestHandler
@@ -87,17 +88,17 @@ func main() {
 
 	// Routing
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", health)
+	mux.Handle("GET /health", handler.LogREST("/health", http.HandlerFunc(health)))
 	imageHandler := handler.NewImageHandler(aiClient, validator, store.NewImageAnalysisRepo(mongoDB), dashHub.BroadcastSensorData)
 	mux.HandleFunc("GET /ws/sensors", handler.HandleSensorWS(hub, validator))
-	mux.Handle("POST /api/v1/devices/image", imageHandler)
-	mux.HandleFunc("GET /api/v1/devices/{device_id}/image/latest", imageHandler.GetLatest)
+	mux.Handle("POST /api/v1/devices/image", handler.LogREST("/api/v1/devices/image", imageHandler))
+	mux.Handle("GET /api/v1/devices/{device_id}/image/latest", handler.LogREST("/api/v1/devices/{device_id}/image/latest", http.HandlerFunc(imageHandler.GetLatest)))
 	mux.HandleFunc("/ws/dashboard", dashHandler.ServeWS)
 
 	// REST API lấy lịch sử & đăng ký thiết bị
-	mux.HandleFunc("GET /api/v1/telemetry/recent", restHandler.GetRecentTelemetry)
-	mux.HandleFunc("GET /api/v1/devices", restHandler.ListDevices)
-	mux.HandleFunc("POST /api/v1/devices/register", restHandler.RegisterDevice)
+	mux.Handle("GET /api/v1/telemetry/recent", handler.LogREST("/api/v1/telemetry/recent", http.HandlerFunc(restHandler.GetRecentTelemetry)))
+	mux.Handle("GET /api/v1/devices", handler.LogREST("/api/v1/devices", http.HandlerFunc(restHandler.ListDevices)))
+	mux.Handle("POST /api/v1/devices/register", handler.LogREST("/api/v1/devices/register", http.HandlerFunc(restHandler.RegisterDevice)))
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
@@ -107,24 +108,23 @@ func main() {
 	}
 
 	go func() {
-		logger.Info(fmt.Sprintf("server stage=http_listen port=%q", cfg.Port))
+		logger.Info("server", "stage", "http_listen", "port", cfg.Port)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("server stage=http_listen outcome=failed error=" + err.Error())
+			logger.Error("server", "stage", "http_listen", "outcome", "failed", "error_type", fmt.Sprintf("%T", err))
 			os.Exit(1)
 		}
 	}()
 
 	<-ctx.Done()
-	logger.Info("server stage=http_shutdown outcome=starting")
+	logger.Info("server", "stage", "http_shutdown", "outcome", "starting")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error(fmt.Sprintf("server stage=http_shutdown outcome=failed error_type=%T timeout=%t",
-			err, errors.Is(err, context.DeadlineExceeded)))
+		logger.Error("server", "stage", "http_shutdown", "outcome", "failed", "error_type", fmt.Sprintf("%T", err), "timeout", errors.Is(err, context.DeadlineExceeded))
 		return
 	}
-	logger.Info("server stage=http_shutdown outcome=complete")
+	logger.Info("server", "stage", "http_shutdown", "outcome", "complete")
 }
 
 func configureRetention(ctx context.Context, db *store.DB) {
@@ -134,13 +134,13 @@ func configureRetention(ctx context.Context, db *store.DB) {
 		err := db.EnsureRetention(attemptCtx)
 		cancel()
 		if err == nil {
-			logger.Info("server stage=mongo_retention outcome=ready retention_months=3")
+			logger.Info("server", "stage", "mongo_retention", "outcome", "ready", "retention_months", 3)
 			return
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		logger.Error("server stage=mongo_retention outcome=failed retry_in=1m error=" + err.Error())
+		logger.Error("server", "stage", "mongo_retention", "outcome", "failed", "retry_in", "1m", "error_type", fmt.Sprintf("%T", err))
 		select {
 		case <-ctx.Done():
 			return
@@ -163,6 +163,7 @@ func enableCORS(next http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Request-ID")
 
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)

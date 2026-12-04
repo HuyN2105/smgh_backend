@@ -1,30 +1,34 @@
-//
-// Created by HuyN on 2026/10/17.
-// Description: Cung cấp các hàm ghi log chuẩn hóa kèm nhãn mức độ (INFO, WARN, ERROR) và dấu thời gian thống nhất
-// phục vụ theo dõi vận hành trên server.
-//
+// Description: Ghi log có cấu trúc ra stdout để theo dõi CentralServer trên Render.
 
 package utils
 
-import "time"
-import "github.com/theritikchoure/logx"
+import (
+	"log/slog"
+	"os"
+	"strings"
+)
 
-type Logger struct {
-	Message string
+// ConfigureLogging sets the minimum log level. INFO is the default.
+func ConfigureLogging() {
+	level := slog.LevelInfo
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("LOG_LEVEL")), "debug") {
+		level = slog.LevelDebug
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level})))
 }
 
-func (logger Logger) Info(message string) {
-	logx.Log("[INFO] "+time.Now().String()+" "+message, logx.FGBLUE, logx.BGBLACK)
+// Logger giữ API hiện có và hỗ trợ các trường log bổ sung.
+type Logger struct{ logger *slog.Logger }
+
+func (l Logger) backend() *slog.Logger {
+	if l.logger != nil {
+		return l.logger
+	}
+	return slog.Default()
 }
 
-func (logger Logger) Error(message string) {
-	logx.Log("[ERROR] "+time.Now().String()+" "+message, logx.FGRED, logx.BGBLACK)
-}
-
-func (logger Logger) Warn(message string) {
-	logx.Log("[WARN] "+time.Now().String()+" "+message, logx.FGYELLOW, logx.BGBLACK)
-}
-
-func (logger Logger) Debug(message string) {
-	logx.Log("[DEBUG] "+time.Now().String()+" "+message, logx.FGGREEN, logx.BGBLACK)
-}
+func (l Logger) With(fields ...any) Logger         { return Logger{logger: l.backend().With(fields...)} }
+func (l Logger) Info(event string, fields ...any)  { l.backend().Info(event, fields...) }
+func (l Logger) Error(event string, fields ...any) { l.backend().Error(event, fields...) }
+func (l Logger) Warn(event string, fields ...any)  { l.backend().Warn(event, fields...) }
+func (l Logger) Debug(event string, fields ...any) { l.backend().Debug(event, fields...) }

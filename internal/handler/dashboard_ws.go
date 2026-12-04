@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"CentralServer/internal/telemetry"
 	"CentralServer/utils"
 
 	"github.com/gorilla/websocket"
@@ -65,41 +66,51 @@ func (h *DashboardHub) Run() {
 			h.mu.Lock()
 			h.clients[client] = true
 			h.mu.Unlock()
-			logger.Info("dashboard_ws stage=connected connection_id=" + client.id)
+			logger.Info("dashboard_ws", "stage", "connected", "connection_id", client.id, "clients", len(h.clients))
 
 		case client := <-h.unregister:
 			h.mu.Lock()
 			if _, ok := h.clients[client]; ok {
 				delete(h.clients, client)
 				close(client.send)
-				logger.Info("dashboard_ws stage=disconnected connection_id=" + client.id)
+				logger.Info("dashboard_ws", "stage", "disconnected", "connection_id", client.id, "clients", len(h.clients))
 			}
 			h.mu.Unlock()
 
 		case message := <-h.broadcast:
 			h.mu.Lock()
+			queued := 0
 			for client := range h.clients {
 				select {
 				case client.send <- message:
+					queued++
 				default:
 					close(client.send)
 					delete(h.clients, client)
-					logger.Warn("dashboard_ws stage=broadcast reason=client_queue_full connection_id=" + client.id)
+					logger.Warn("dashboard_ws", "stage", "broadcast", "reason", "client_queue_full", "connection_id", client.id)
 				}
 			}
 			h.mu.Unlock()
+			logger.Debug("dashboard_ws", "stage", "fanout", "queued_clients", queued, "message_bytes", len(message))
 		}
 	}
 }
 
 // BroadcastSensorData gửi gói dữ liệu cảm biến mới nhận được tới toàn bộ màn hình dashboard
 func (h *DashboardHub) BroadcastSensorData(data any) {
+	logger := utils.Logger{}
 	bytes, err := json.Marshal(data)
 	if err != nil {
-		utils.Logger{}.Error(fmt.Sprintf("dashboard_ws stage=encode error_type=%T", err))
+		logger.Error("dashboard_ws", "stage", "encode", "error_type", fmt.Sprintf("%T", err))
 		return
 	}
 	h.broadcast <- bytes
+	switch event := data.(type) {
+	case telemetry.SensorReading:
+		logger.Debug("dashboard_ws", "stage", "broadcast_queued", "event_type", "telemetry", "device_id", event.DeviceID)
+	case imageAnalysisEvent:
+		logger.Info("dashboard_ws", "stage", "broadcast_queued", "event_type", event.Type, "device_id", event.DeviceID)
+	}
 }
 
 type DashboardHandler struct {
@@ -114,7 +125,7 @@ func NewDashboardHandler(hub *DashboardHub) *DashboardHandler {
 func (h *DashboardHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := dashboardUpgrader.Upgrade(w, r, nil)
 	if err != nil {
-		utils.Logger{}.Warn(fmt.Sprintf("dashboard_ws stage=upgrade error_type=%T", err))
+		utils.Logger{}.Warn("dashboard_ws", "stage", "upgrade", "error_type", fmt.Sprintf("%T", err))
 		return
 	}
 
@@ -158,9 +169,12 @@ func (c *Client) readPump() {
 
 func (c *Client) writePump() {
 	ticker := time.NewTicker(30 * time.Second)
+	logger := utils.Logger{}.With("connection_id", c.id)
+	var frames, messages int
 	defer func() {
 		ticker.Stop()
 		_ = c.conn.Close()
+		logger.Info("dashboard_ws", "stage", "write_summary", "frames_sent", frames, "messages_sent", messages)
 	}()
 
 	for {
@@ -199,6 +213,12 @@ func (c *Client) writePump() {
 				c.logFailure("flush", err)
 				return
 			}
+			frames++
+			messages += n + 1
+			if frames == 1 {
+				logger.Info("dashboard_ws", "stage", "first_frame_sent", "messages", n+1)
+			}
+			logger.Debug("dashboard_ws", "stage", "frame_sent", "messages", n+1)
 
 		case <-ticker.C:
 			_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
@@ -211,5 +231,5 @@ func (c *Client) writePump() {
 }
 
 func (c *Client) logFailure(stage string, err error) {
-	utils.Logger{}.Warn(fmt.Sprintf("dashboard_ws stage=%s connection_id=%s %s", stage, c.id, websocketErrorDetails(err)))
+	utils.Logger{}.Warn("dashboard_ws", "stage", stage, "connection_id", c.id, "detail", websocketErrorDetails(err))
 }
