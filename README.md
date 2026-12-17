@@ -105,7 +105,7 @@ Authorization: Bearer <JWT_cua_esp32_cam_01>
 Content-Type: image/jpeg
 ```
 
-Đặt byte của tệp JPEG trực tiếp trong HTTP body. Khi phân tích và lưu thành công, CentralServer trả JSON kết quả cho camera và phát sự kiện `image_analysis` qua `/ws/dashboard`. Có thể đọc kết quả đã lưu qua `GET /api/v1/devices/esp32_cam_01/image/latest`.
+Đặt byte của tệp JPEG trực tiếp trong HTTP body. Khi phân tích và lưu thành công, CentralServer trả JSON kết quả cho camera và phát sự kiện `image_analysis` kèm `device_id` qua `/ws/dashboard`. Dashboard nhận thông báo rồi gọi `GET /api/v1/devices/esp32_cam_01/image/latest` để lấy kết quả, ảnh tổng thể và ảnh cắt của các vùng phát hiện.
 
 | Mã HTTP | Ý nghĩa |
 | --- | --- |
@@ -131,7 +131,7 @@ Content-Type: image/jpeg
 ngrok-skip-browser-warning: true
 ```
 
-Ví dụ cấu trúc phản hồi Flask với HTTP `200 OK`. Giá trị `bbox_image_base64` bên dưới là chỗ điền Base64 của ảnh JPEG do Flask tạo.
+Ví dụ cấu trúc phản hồi Flask với HTTP `200 OK`. Các trường ảnh Base64 chứa dữ liệu JPEG do Flask tạo.
 
 ```json
 {
@@ -141,13 +141,27 @@ Ví dụ cấu trúc phản hồi Flask với HTTP `200 OK`. Giá trị `bbox_im
   "status": "DISEASE_DETECTED",
   "message": "Phát hiện bệnh: Leaf_Septoria",
   "diseases": ["Leaf_Septoria"],
+  "image_width": 640,
+  "image_height": 480,
   "detections": [
     {
       "class_id": 4,
       "disease_name": "Leaf_Septoria",
       "confidence": 0.7215,
       "is_healthy": false,
-      "bbox": [110, 95, 290, 260]
+      "bbox": [110, 95, 290, 260],
+      "bbox_norm": [0.1719, 0.1979, 0.4531, 0.5417],
+      "crop_image_base64": "<BASE64_JPEG_ANH_CAT>",
+      "crop_bbox_norm": [0.13, 0.13, 0.87, 0.87],
+      "disease_info": {
+        "display_name_vi": "Bệnh đốm lá Septoria",
+        "part": "Lá",
+        "is_healthy": false,
+        "severity": "Cảnh báo",
+        "cause": "Nấm Septoria lycopersici",
+        "symptoms": "Đốm nhỏ có viền nâu",
+        "recommendation": "Tỉa bỏ lá già gần gốc"
+      }
     }
   ],
   "bbox_image_base64": "<BASE64_JPEG>"
@@ -155,6 +169,8 @@ Ví dụ cấu trúc phản hồi Flask với HTTP `200 OK`. Giá trị `bbox_im
 ```
 
 `status` có thể là `DISEASE_DETECTED`, `HEALTHY` hoặc `NO_OBJECT`. CentralServer yêu cầu `bbox_image_base64` khác rỗng ở phản hồi `200`. Khi lưu kết quả, CentralServer dùng `device_id` đã xác thực từ JWT làm khóa camera. [Kho mã AI Server](https://github.com/strbw/PBL4_ai_server)
+
+`image_width`, `image_height`, `bbox_norm`, `crop_image_base64`, `crop_bbox_norm` và `disease_info` là các trường tùy chọn. CentralServer lưu chúng cùng kết quả trong MongoDB và trả lại qua REST. Tọa độ chuẩn hóa theo thứ tự `[x1, y1, x2, y2]` nằm trong khoảng từ 0 đến 1. Với bản ghi cũ chỉ có `bbox` và `bbox_image_base64`, dashboard tự cắt vùng phát hiện từ ảnh tổng thể.
 
 ### Kiểm tra lỗi 401 khi gửi ảnh
 

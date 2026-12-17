@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"CentralServer/internal/upstream"
 
 	"github.com/golang-jwt/jwt/v5"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestImageUploadLogsUnauthorizedSource(t *testing.T) {
@@ -109,24 +111,61 @@ func TestImageUploadLogsUnauthorizedSource(t *testing.T) {
 }
 
 type testImageAnalyses struct {
-	latest map[string]store.ImageAnalysis
+	latest map[string][]byte
 }
 
 func (s testImageAnalyses) SaveLatest(_ context.Context, analysis store.ImageAnalysis) error {
-	s.latest[analysis.DeviceID] = analysis
+	document, err := bson.Marshal(analysis)
+	if err != nil {
+		return err
+	}
+	s.latest[analysis.DeviceID] = document
 	return nil
 }
 
 func (s testImageAnalyses) GetLatest(_ context.Context, id string) (*store.ImageAnalysis, error) {
-	analysis, ok := s.latest[id]
+	document, ok := s.latest[id]
 	if !ok {
 		return nil, nil
+	}
+	var analysis store.ImageAnalysis
+	if err := bson.Unmarshal(document, &analysis); err != nil {
+		return nil, err
 	}
 	return &analysis, nil
 }
 
 func TestImageHandlerForwardsAndPublishesAnalysis(t *testing.T) {
-	const aiResponse = `{"image_id":"camera_01_sample","device_id":"camera_01","timestamp":"2026-12-02 12:00:00","status":"DISEASE_DETECTED","message":"Leaf Septoria","diseases":["Leaf_Septoria"],"detections":[{"class_id":4,"disease_name":"Leaf_Septoria","confidence":0.7215,"is_healthy":false,"bbox":[1,2,3,4]}],"bbox_image_base64":"/9j/2Q=="}`
+	const aiResponse = `{
+		"image_id": "camera_01_sample",
+		"device_id": "camera_01",
+		"timestamp": "2026-12-02 12:00:00",
+		"status": "DISEASE_DETECTED",
+		"message": "Leaf Septoria",
+		"diseases": ["Leaf_Septoria"],
+		"image_width": 640,
+		"image_height": 480,
+		"detections": [{
+			"class_id": 4,
+			"disease_name": "Leaf_Septoria",
+			"confidence": 0.7215,
+			"is_healthy": false,
+			"bbox": [160, 120, 320, 240],
+			"bbox_norm": [0.25, 0.25, 0.5, 0.5],
+			"crop_image_base64": "/9j/AA==",
+			"crop_bbox_norm": [0.1, 0.1, 0.9, 0.9],
+			"disease_info": {
+				"display_name_vi": "Bệnh đốm lá Septoria",
+				"part": "Lá",
+				"is_healthy": false,
+				"severity": "Cảnh báo",
+				"cause": "Nấm Septoria lycopersici",
+				"symptoms": "Đốm nhỏ có viền nâu",
+				"recommendation": "Tỉa bỏ lá già"
+			}
+		}],
+		"bbox_image_base64": "/9j/2Q=="
+	}`
 	secret := []byte("image-handler-test")
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"device_id": "camera_01",
@@ -152,7 +191,7 @@ func TestImageHandlerForwardsAndPublishesAnalysis(t *testing.T) {
 
 	var event imageAnalysisEvent
 	publish := func(data any) { event = data.(imageAnalysisEvent) }
-	analyses := testImageAnalyses{latest: make(map[string]store.ImageAnalysis)}
+	analyses := testImageAnalyses{latest: make(map[string][]byte)}
 	handler := NewImageHandler(upstream.NewAIClient(ai.URL+"/"), auth.NewTokenValidator(secret), analyses, publish)
 	getLatest := func(handler *ImageHandler) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/devices/camera_01/image/latest", nil)
@@ -195,12 +234,14 @@ func TestImageHandlerForwardsAndPublishesAnalysis(t *testing.T) {
 		t.Fatalf("disabled AI produced status %d and event %+v", response.Code, event)
 	}
 	response = getLatest(handler)
-	var result store.ImageAnalysis
+	var expected, result map[string]any
+	if err := json.Unmarshal([]byte(aiResponse), &expected); err != nil {
+		t.Fatal(err)
+	}
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &result) != nil {
 		t.Fatalf("latest analysis unavailable with AI disabled: %d %s", response.Code, response.Body)
 	}
-	if result.DeviceID != "camera_01" || result.BBoxImageBase64 != "/9j/2Q==" ||
-		len(result.Detections) != 1 || result.Detections[0].Confidence != 0.7215 {
+	if !reflect.DeepEqual(result, expected) {
 		t.Fatalf("latest analysis lost image or diagnostic fields: %+v", result)
 	}
 }

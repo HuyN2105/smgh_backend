@@ -15,12 +15,26 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
+type DiseaseInfo struct {
+	DisplayNameVI  string `bson:"display_name_vi,omitempty" json:"display_name_vi,omitempty"`
+	Part           string `bson:"part,omitempty" json:"part,omitempty"`
+	IsHealthy      *bool  `bson:"is_healthy,omitempty" json:"is_healthy,omitempty"`
+	Severity       string `bson:"severity,omitempty" json:"severity,omitempty"`
+	Cause          string `bson:"cause,omitempty" json:"cause,omitempty"`
+	Symptoms       string `bson:"symptoms,omitempty" json:"symptoms,omitempty"`
+	Recommendation string `bson:"recommendation,omitempty" json:"recommendation,omitempty"`
+}
+
 type ImageDetection struct {
-	ClassID     int     `bson:"class_id" json:"class_id"`
-	DiseaseName string  `bson:"disease_name" json:"disease_name"`
-	Confidence  float64 `bson:"confidence" json:"confidence"`
-	IsHealthy   bool    `bson:"is_healthy" json:"is_healthy"`
-	BBox        []int   `bson:"bbox" json:"bbox"`
+	ClassID         int          `bson:"class_id" json:"class_id"`
+	DiseaseName     string       `bson:"disease_name" json:"disease_name"`
+	Confidence      float64      `bson:"confidence" json:"confidence"`
+	IsHealthy       bool         `bson:"is_healthy" json:"is_healthy"`
+	BBox            []int        `bson:"bbox" json:"bbox"`
+	BBoxNorm        []float64    `bson:"bbox_norm,omitempty" json:"bbox_norm,omitempty"`
+	CropImageBase64 string       `bson:"crop_image_base64,omitempty" json:"crop_image_base64,omitempty"`
+	CropBBoxNorm    []float64    `bson:"crop_bbox_norm,omitempty" json:"crop_bbox_norm,omitempty"`
+	DiseaseInfo     *DiseaseInfo `bson:"disease_info,omitempty" json:"disease_info,omitempty"`
 }
 
 type ImageAnalysis struct {
@@ -30,6 +44,8 @@ type ImageAnalysis struct {
 	Status          string           `bson:"status" json:"status"`
 	Message         string           `bson:"message" json:"message"`
 	Diseases        []string         `bson:"diseases" json:"diseases"`
+	ImageWidth      int              `bson:"image_width,omitempty" json:"image_width,omitempty"`
+	ImageHeight     int              `bson:"image_height,omitempty" json:"image_height,omitempty"`
 	Detections      []ImageDetection `bson:"detections" json:"detections"`
 	BBoxImageBase64 string           `bson:"bbox_image_base64" json:"bbox_image_base64"`
 	ExpiresAt       time.Time        `bson:"expires_at" json:"-"`
