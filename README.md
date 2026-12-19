@@ -187,16 +187,24 @@ Xem log CentralServer trên Render ngay sau khi ESP32 gửi ảnh. Có thể đ�
 
 ### Theo dõi CentralServer trên Render
 
-CentralServer ghi log có cấu trúc ra stdout. Trong **Logs** của Render, tìm theo `msg` hoặc `stage`. Dùng `request_id` để đối chiếu với header `X-Request-ID`, và `connection_id` để theo dõi từng phiên WebSocket.
+CentralServer ghi log có cấu trúc ra stdout. `msg` mô tả sự kiện bằng tiếng Việt. Trên Render hoặc trang `/log-stream`, tìm theo `event` để lọc theo luồng và `stage` để lọc theo bước xử lý. Dùng `request_id` để đối chiếu với header `X-Request-ID`, và `connection_id` để theo dõi từng phiên WebSocket.
 
-| Log | Nội dung |
+Ví dụ, khi Central Server chấp nhận JWT của camera nhưng AI Server từ chối:
+
+```text
+level=WARN msg="AI Server từ chối JWT của camera" request_id=… device_id=esp32_cam_01 event=image_ingest stage=ai_response upstream_status=401 ai_duration_ms=184
+```
+
+Ở mức `INFO` mặc định, đọc kết quả chính và các cảnh báo hoặc lỗi. Đặt `LOG_LEVEL=debug` trên Render để xem thêm tra cứu thành công, lượt phát WebSocket và từng lô dữ liệu. Khi có lỗi từ thư viện, `error_kind` cho biết nhóm lỗi như `timeout` hoặc `dns` nếu nhận diện được, và `error_codes` chứa mã lỗi của cơ sở dữ liệu khi có. Log chỉ giữ loại lỗi và mã cần cho chẩn đoán để tránh ghi URL hoặc thông tin xác thực.
+
+| `event` | Nội dung |
 | --- | --- |
 | `server` | Nạp cấu hình, kết nối MongoDB, chuẩn bị index, cổng HTTP và kết quả dừng server. |
 | `http` | Phương thức, route, mã HTTP, số byte phản hồi và thời gian xử lý. Health check thành công xuất hiện ở mức `DEBUG`. |
 | `device_register`, `device_list`, `telemetry_history`, `image_latest` | Cấp JWT, tra cứu MongoDB, số bản ghi tìm được và lỗi gửi phản hồi. |
 | `sensor_ws` | Xác thực, kết nối, ngắt kết nối và số gói đưa vào hàng đợi, sai JSON hoặc bị bỏ do hàng đợi đầy. `accepted` là số gói vào hàng đợi. |
 | `telemetry_hub` | Số worker, số bản ghi đã lưu, lỗi ghi theo lô và số gói còn trong hàng đợi khi worker dừng. |
-| `dashboard_ws` | Số kết nối, sự kiện ảnh đưa vào hàng đợi, frame gửi thành công và lỗi khi gửi hoặc đọc. |
+| `dashboard_ws` | Số kết nối, thống kê cuối phiên và lỗi khi gửi hoặc đọc. Mức `DEBUG` ghi chi tiết các frame và sự kiện ảnh đã vào hàng đợi. |
 | `image_ingest` | Xác thực camera, gọi AI, mã phản hồi của Flask, lưu kết quả và trả phản hồi cho camera. |
 
 ## API đọc của dashboard

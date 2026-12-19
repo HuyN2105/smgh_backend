@@ -10,8 +10,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net"
 	"net/http"
 	"time"
 
@@ -38,7 +36,7 @@ func HandleSensorWS(hub *telemetry.Hub, validator *auth.TokenValidator) http.Han
 
 		claims, err := validator.ParseAndValidate(token)
 		if err != nil {
-			logger.Warn("sensor_ws", "stage", "auth", "status", 401, "reason", err.Error())
+			logger.Warn("sensor_ws", "Central Server từ chối JWT của thiết bị cảm biến", "stage", "auth", "status", 401, "reason", err.Error())
 			http.Error(w, "Unauthorized "+err.Error(), http.StatusUnauthorized)
 			return
 		}
@@ -46,20 +44,20 @@ func HandleSensorWS(hub *telemetry.Hub, validator *auth.TokenValidator) http.Han
 		logger = logger.With("device_id", claims.DeviceID)
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
-			logger.Warn("sensor_ws", "stage", "upgrade", "error_type", fmt.Sprintf("%T", err))
+			logger.WithError(err).Warn("sensor_ws", "Không thể mở kết nối WebSocket cho thiết bị cảm biến", "stage", "upgrade")
 			return
 		}
 		defer conn.Close()
 
 		conn.SetReadLimit(4096) // Limit the size of incoming messages to 4KB
-		logger.Info("sensor_ws", "stage", "connected")
+		logger.Info("sensor_ws", "Thiết bị cảm biến đã mở kết nối WebSocket", "stage", "connected")
 		started := time.Now()
 		var accepted, invalid, dropped int
 
 		for {
 			_, msg, err := conn.ReadMessage()
 			if err != nil {
-				logger.Info("sensor_ws", "stage", "disconnected", "detail", websocketErrorDetails(err),
+				withWebSocketError(logger, err).Info("sensor_ws", "Thiết bị cảm biến đã ngắt kết nối WebSocket", "stage", "disconnected",
 					"duration_ms", time.Since(started).Milliseconds(), "accepted", accepted, "invalid", invalid, "dropped", dropped)
 				break
 			}
@@ -68,7 +66,7 @@ func HandleSensorWS(hub *telemetry.Hub, validator *auth.TokenValidator) http.Han
 			if err := json.Unmarshal(msg, &reading); err != nil {
 				invalid++
 				if invalid == 1 {
-					logger.Warn("sensor_ws", "stage", "decode", "reason", "invalid_json", "error_type", fmt.Sprintf("%T", err))
+					logger.WithError(err).Warn("sensor_ws", "Bỏ qua gói cảm biến có JSON sai định dạng", "stage", "decode", "reason", "invalid_json")
 				}
 				continue
 			}
@@ -79,27 +77,23 @@ func HandleSensorWS(hub *telemetry.Hub, validator *auth.TokenValidator) http.Han
 			if hub.Push(reading) {
 				accepted++
 				if accepted == 1 || accepted%100 == 0 {
-					logger.Info("sensor_ws", "stage", "enqueue", "accepted", accepted, "invalid", invalid, "dropped", dropped)
+					logger.Info("sensor_ws", "Số gói cảm biến đã xử lý trong phiên", "stage", "enqueue", "accepted", accepted, "invalid", invalid, "dropped", dropped)
 				}
-				logger.Debug("sensor_ws", "stage", "reading_received", "message_bytes", len(msg), "metric_count", len(reading.Metrics))
+				logger.Debug("sensor_ws", "Đã nhận gói cảm biến", "stage", "reading_received", "message_bytes", len(msg), "metric_count", len(reading.Metrics))
 			} else {
 				dropped++
 				if dropped == 1 {
-					logger.Warn("sensor_ws", "stage", "enqueue", "reason", "queue_full")
+					logger.Warn("sensor_ws", "Bỏ gói cảm biến vì hàng đợi đã đầy", "stage", "enqueue", "reason", "queue_full")
 				}
 			}
 		}
 	}
 }
 
-func websocketErrorDetails(err error) string {
+func withWebSocketError(logger utils.Logger, err error) utils.Logger {
 	var closeErr *websocket.CloseError
 	if errors.As(err, &closeErr) {
-		return fmt.Sprintf("close_code=%d", closeErr.Code)
+		return logger.With("close_code", closeErr.Code)
 	}
-	var networkErr net.Error
-	if errors.As(err, &networkErr) && networkErr.Timeout() {
-		return "reason=timeout"
-	}
-	return fmt.Sprintf("error_type=%T", err)
+	return logger.WithError(err)
 }

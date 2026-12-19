@@ -25,7 +25,7 @@ type Config struct {
 func Load() (*Config, error) {
 	port := os.Getenv("PORT")
 	if port == "" {
-		utils.Logger{}.Warn("server", "stage", "config", "reason", "port_default", "port", "8080")
+		utils.Logger{}.Info("server", "Dùng cổng mặc định vì PORT chưa được đặt", "stage", "config", "reason", "port_default", "port", "8080")
 		port = "8080"
 	}
 

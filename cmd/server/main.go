@@ -9,7 +9,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
@@ -30,37 +29,37 @@ func main() {
 	logger := utils.Logger{}
 	cfg, err := config.Load()
 	if err != nil {
-		logger.Error("server", "stage", "config", "outcome", "failed", "reason", err.Error())
+		logger.Error("server", "Không thể khởi động: thiếu cấu hình bắt buộc", "stage", "config", "outcome", "failed", "reason", err.Error())
 		os.Exit(1)
 	}
-	logger.Info("server", "stage", "config", "outcome", "loaded", "ai_enabled", cfg.AIServerURL != "", "registration_enabled", cfg.DeviceRegistrationKey != "")
+	logger.Info("server", "Đã nạp cấu hình Central Server", "stage", "config", "outcome", "loaded", "ai_enabled", cfg.AIServerURL != "", "registration_enabled", cfg.DeviceRegistrationKey != "")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	// Storage & Outbound Clients
-	logger.Info("server", "stage", "mongo_connect", "outcome", "starting")
+	logger.Info("server", "Đang kết nối MongoDB", "stage", "mongo_connect", "outcome", "starting")
 	mongoDB, err := store.NewMongoDB(ctx, cfg.MongoURI, cfg.MongoDBName)
 	if err != nil {
-		logger.Error("server", "stage", "mongo_connect", "outcome", "failed", "error_type", fmt.Sprintf("%T", err))
+		logger.WithError(err).Error("server", "Kết nối MongoDB thất bại", "stage", "mongo_connect", "outcome", "failed")
 		os.Exit(1)
 	}
-	logger.Info("server", "stage", "mongo_connect", "outcome", "ready")
+	logger.Info("server", "MongoDB đã sẵn sàng", "stage", "mongo_connect", "outcome", "ready")
 	defer func() {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		if err := mongoDB.Close(shutCtx); err != nil {
-			logger.Error("server", "stage", "mongo_disconnect", "outcome", "failed", "error_type", fmt.Sprintf("%T", err))
+			logger.WithError(err).Error("server", "Không thể đóng kết nối MongoDB", "stage", "mongo_disconnect", "outcome", "failed")
 			return
 		}
-		logger.Info("server", "stage", "mongo_disconnect", "outcome", "complete")
+		logger.Info("server", "Đã đóng kết nối MongoDB", "stage", "mongo_disconnect", "outcome", "complete")
 	}()
 
 	telemetryRepo, err := store.NewTelemetryRepo(ctx, mongoDB)
 	if err != nil {
-		logger.Error("server", "stage", "telemetry_index", "outcome", "failed", "error_type", fmt.Sprintf("%T", err))
+		logger.WithError(err).Error("server", "Không thể chuẩn bị chỉ mục dữ liệu cảm biến", "stage", "telemetry_index", "outcome", "failed")
 		os.Exit(1)
 	}
-	logger.Info("server", "stage", "telemetry_index", "outcome", "ready")
+	logger.Info("server", "Chỉ mục dữ liệu cảm biến đã sẵn sàng", "stage", "telemetry_index", "outcome", "ready")
 	go configureRetention(ctx, mongoDB)
 
 	var aiClient *upstream.AIClient
@@ -69,7 +68,7 @@ func main() {
 	}
 	validator := auth.NewTokenValidator(cfg.JWTSecret)
 	if cfg.DeviceRegistrationKey == "" {
-		logger.Warn("server", "stage", "config", "reason", "device_registration_disabled")
+		logger.Warn("server", "Đăng ký thiết bị đang tắt vì thiếu DEVICE_REGISTRATION_KEY", "stage", "config", "reason", "device_registration_disabled")
 	}
 
 	// DeviceRepo và RestHandler
@@ -108,23 +107,23 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("server", "stage", "http_listen", "port", cfg.Port)
+		logger.Info("server", "Đang mở cổng HTTP", "stage", "http_listen", "port", cfg.Port)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("server", "stage", "http_listen", "outcome", "failed", "error_type", fmt.Sprintf("%T", err))
+			logger.WithError(err).Error("server", "Không thể mở hoặc duy trì cổng HTTP", "stage", "http_listen", "outcome", "failed")
 			os.Exit(1)
 		}
 	}()
 
 	<-ctx.Done()
-	logger.Info("server", "stage", "http_shutdown", "outcome", "starting")
+	logger.Info("server", "Đang dừng HTTP server", "stage", "http_shutdown", "outcome", "starting")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("server", "stage", "http_shutdown", "outcome", "failed", "error_type", fmt.Sprintf("%T", err), "timeout", errors.Is(err, context.DeadlineExceeded))
+		logger.WithError(err).Error("server", "Dừng HTTP server thất bại", "stage", "http_shutdown", "outcome", "failed")
 		return
 	}
-	logger.Info("server", "stage", "http_shutdown", "outcome", "complete")
+	logger.Info("server", "Đã dừng HTTP server", "stage", "http_shutdown", "outcome", "complete")
 }
 
 func configureRetention(ctx context.Context, db *store.DB) {
@@ -134,13 +133,13 @@ func configureRetention(ctx context.Context, db *store.DB) {
 		err := db.EnsureRetention(attemptCtx)
 		cancel()
 		if err == nil {
-			logger.Info("server", "stage", "mongo_retention", "outcome", "ready", "retention_months", 3)
+			logger.Info("server", "Chính sách tự xóa dữ liệu cũ đã sẵn sàng", "stage", "mongo_retention", "outcome", "ready", "retention_months", 3)
 			return
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		logger.Error("server", "stage", "mongo_retention", "outcome", "failed", "retry_in", "1m", "error_type", fmt.Sprintf("%T", err))
+		logger.WithError(err).Error("server", "Không thể cấu hình tự xóa dữ liệu cũ, sẽ thử lại", "stage", "mongo_retention", "outcome", "failed", "retry_in", "1m")
 		select {
 		case <-ctx.Done():
 			return

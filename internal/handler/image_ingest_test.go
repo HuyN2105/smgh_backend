@@ -97,7 +97,8 @@ func TestImageUploadLogsUnauthorizedSource(t *testing.T) {
 			}
 			output := string(logs[offset:])
 			if !strings.Contains(output, test.wantLog) ||
-				!strings.Contains(output, "msg=http") ||
+				!strings.Contains(output, "event=http") ||
+				!strings.Contains(output, "event=image_ingest") ||
 				strings.Count(output, "request_id="+requestID) < 2 {
 				t.Fatalf("unexpected diagnostic log: %q", output)
 			}

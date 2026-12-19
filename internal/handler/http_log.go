@@ -50,17 +50,18 @@ func LogREST(route string, next http.Handler) http.Handler {
 			response.bytes = 0
 		}
 		fields := []any{"stage", "response", "request_id", requestID, "method", r.Method,
-			"route", route, "status", status, "response_bytes", response.bytes, "duration_ms", time.Since(started).Milliseconds()}
+			"route", route, "status", status, "status_text", http.StatusText(status),
+			"response_bytes", response.bytes, "duration_ms", time.Since(started).Milliseconds()}
 		logger := utils.Logger{}
 		switch {
 		case status >= 500:
-			logger.Error("http", fields...)
+			logger.Error("http", "Yêu cầu HTTP thất bại ở máy chủ", fields...)
 		case status >= 400:
-			logger.Warn("http", fields...)
+			logger.Warn("http", "Yêu cầu HTTP trả mã lỗi 4xx", fields...)
 		case route == "/health":
-			logger.Debug("http", fields...)
+			logger.Debug("http", "Kiểm tra sức khỏe HTTP thành công", fields...)
 		default:
-			logger.Info("http", fields...)
+			logger.Info("http", "Đã xử lý yêu cầu HTTP", fields...)
 		}
 	})
 }

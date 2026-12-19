@@ -10,7 +10,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"sync"
@@ -66,14 +65,14 @@ func (h *DashboardHub) Run() {
 			h.mu.Lock()
 			h.clients[client] = true
 			h.mu.Unlock()
-			logger.Info("dashboard_ws", "stage", "connected", "connection_id", client.id, "clients", len(h.clients))
+			logger.Info("dashboard_ws", "Dashboard đã mở kết nối WebSocket", "stage", "connected", "connection_id", client.id, "clients", len(h.clients))
 
 		case client := <-h.unregister:
 			h.mu.Lock()
 			if _, ok := h.clients[client]; ok {
 				delete(h.clients, client)
 				close(client.send)
-				logger.Info("dashboard_ws", "stage", "disconnected", "connection_id", client.id, "clients", len(h.clients))
+				logger.Debug("dashboard_ws", "Đã gỡ kết nối dashboard khỏi hub", "stage", "disconnected", "connection_id", client.id, "clients", len(h.clients))
 			}
 			h.mu.Unlock()
 
@@ -87,11 +86,11 @@ func (h *DashboardHub) Run() {
 				default:
 					close(client.send)
 					delete(h.clients, client)
-					logger.Warn("dashboard_ws", "stage", "broadcast", "reason", "client_queue_full", "connection_id", client.id)
+					logger.Warn("dashboard_ws", "Ngắt dashboard vì hàng đợi gửi đã đầy", "stage", "broadcast", "reason", "client_queue_full", "connection_id", client.id)
 				}
 			}
 			h.mu.Unlock()
-			logger.Debug("dashboard_ws", "stage", "fanout", "queued_clients", queued, "message_bytes", len(message))
+			logger.Debug("dashboard_ws", "Đã phân phối dữ liệu vào hàng đợi của dashboard", "stage", "fanout", "queued_clients", queued, "message_bytes", len(message))
 		}
 	}
 }
@@ -101,15 +100,15 @@ func (h *DashboardHub) BroadcastSensorData(data any) {
 	logger := utils.Logger{}
 	bytes, err := json.Marshal(data)
 	if err != nil {
-		logger.Error("dashboard_ws", "stage", "encode", "error_type", fmt.Sprintf("%T", err))
+		logger.WithError(err).Error("dashboard_ws", "Không thể mã hóa dữ liệu gửi dashboard", "stage", "encode")
 		return
 	}
 	h.broadcast <- bytes
 	switch event := data.(type) {
 	case telemetry.SensorReading:
-		logger.Debug("dashboard_ws", "stage", "broadcast_queued", "event_type", "telemetry", "device_id", event.DeviceID)
+		logger.Debug("dashboard_ws", "Đã xếp bản đo vào hàng đợi gửi dashboard", "stage", "broadcast_queued", "event_type", "telemetry", "device_id", event.DeviceID)
 	case imageAnalysisEvent:
-		logger.Info("dashboard_ws", "stage", "broadcast_queued", "event_type", event.Type, "device_id", event.DeviceID)
+		logger.Debug("dashboard_ws", "Đã xếp thông báo kết quả AI vào hàng đợi gửi dashboard", "stage", "broadcast_queued", "event_type", event.Type, "device_id", event.DeviceID)
 	}
 }
 
@@ -125,7 +124,7 @@ func NewDashboardHandler(hub *DashboardHub) *DashboardHandler {
 func (h *DashboardHandler) ServeWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := dashboardUpgrader.Upgrade(w, r, nil)
 	if err != nil {
-		utils.Logger{}.Warn("dashboard_ws", "stage", "upgrade", "error_type", fmt.Sprintf("%T", err))
+		utils.Logger{}.WithError(err).Warn("dashboard_ws", "Không thể mở kết nối WebSocket cho dashboard", "stage", "upgrade")
 		return
 	}
 
@@ -170,11 +169,13 @@ func (c *Client) readPump() {
 func (c *Client) writePump() {
 	ticker := time.NewTicker(30 * time.Second)
 	logger := utils.Logger{}.With("connection_id", c.id)
+	started := time.Now()
 	var frames, messages int
 	defer func() {
 		ticker.Stop()
 		_ = c.conn.Close()
-		logger.Info("dashboard_ws", "stage", "write_summary", "frames_sent", frames, "messages_sent", messages)
+		logger.Info("dashboard_ws", "Đã kết thúc phiên gửi WebSocket cho dashboard", "stage", "write_summary",
+			"duration_ms", time.Since(started).Milliseconds(), "frames_sent", frames, "messages_sent", messages)
 	}()
 
 	for {
@@ -216,9 +217,10 @@ func (c *Client) writePump() {
 			frames++
 			messages += n + 1
 			if frames == 1 {
-				logger.Info("dashboard_ws", "stage", "first_frame_sent", "messages", n+1)
+				logger.Debug("dashboard_ws", "Đã gửi frame WebSocket đầu tiên cho dashboard", "stage", "first_frame_sent", "messages", n+1)
+			} else {
+				logger.Debug("dashboard_ws", "Đã gửi frame WebSocket cho dashboard", "stage", "frame_sent", "messages", n+1)
 			}
-			logger.Debug("dashboard_ws", "stage", "frame_sent", "messages", n+1)
 
 		case <-ticker.C:
 			_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
@@ -231,5 +233,6 @@ func (c *Client) writePump() {
 }
 
 func (c *Client) logFailure(stage string, err error) {
-	utils.Logger{}.Warn("dashboard_ws", "stage", stage, "connection_id", c.id, "detail", websocketErrorDetails(err))
+	logger := utils.Logger{}.With("connection_id", c.id)
+	withWebSocketError(logger, err).Warn("dashboard_ws", "Lỗi kết nối WebSocket của dashboard", "stage", stage)
 }
