@@ -3,6 +3,17 @@
 **Phiên bản API:** v1.0  
 **Domain Server:** `handshake.huyn.site`  
 
+This repository contains the Go backend for Smart Greenhouse. It receives live measurements from an ESP8266 and JPEGs from a separate ESP32 camera. It stores sensor history in MongoDB Atlas and sends camera images to a Flask AI service, then makes the latest diagnosis available to the web dashboard.
+
+## Related Repositories
+
+| Repository | Role |
+| --- | --- |
+| [smgh](https://github.com/HuyN2105/smgh) | TypeScript and Next.js dashboard on Vercel. It shows live measurements, historical charts, and interactive AI detections with zoomed images and disease details. |
+| [PBL4_ai_server](https://github.com/strbw/PBL4_ai_server) | Flask image inference service used by the Go backend. |
+
+See the [system architecture in the dashboard README](https://github.com/HuyN2105/smgh#architecture) for the complete path from the devices to the browser.
+
 ## Luồng dữ liệu
 
 | Nguồn | Luồng | Dữ liệu được lưu |
